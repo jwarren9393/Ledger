@@ -1,5 +1,7 @@
 # Ledger — Product Requirements (living doc)
 
+> Part of the living-docs set: [README](README.md) · [PROJECT_REFERENCE](PROJECT_REFERENCE.md) · [AGENTS](AGENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · this file. Update them together (rule in AGENTS.md).
+
 > Status legend: ✅ shipped · 🟡 partial / known limitation · ⬜ planned
 
 ## 1. Vision
