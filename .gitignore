@@ -1,0 +1,8 @@
+node_modules
+dist
+dev-dist
+*.local
+.DS_Store
+# OCR runtime assets are copied from node_modules by scripts/copy-ocr-assets.mjs
+public/ocr
+*.tsbuildinfo
