@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { HashRouter, Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { startReminderScheduler } from './lib/notify'
+import { useAutoSync } from './sync/useAutoSync'
 import Dashboard from './pages/Dashboard'
 import Trials from './pages/Trials'
 import Active from './pages/Active'
@@ -17,6 +18,7 @@ const Settings = lazy(() => import('./pages/Settings'))
 
 export default function App() {
   useEffect(() => startReminderScheduler(), [])
+  useAutoSync() // no-op until Cloud Sync is configured and switched on in Settings
   return (
     <HashRouter>
       <Suspense fallback={<div className="p-6 text-sm text-zinc-500">Loading…</div>}>

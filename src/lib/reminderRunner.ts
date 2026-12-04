@@ -1,7 +1,6 @@
 import { db } from '../db/db'
 import type { PaymentMethod } from '../db/types'
 import { todayISO } from './dates'
-import { uid } from './actions'
 import { buildNotification, collectDue, type NotificationSpec } from './reminders'
 
 export const DEFAULT_NOTIFY_HOUR = 9
@@ -35,9 +34,11 @@ export async function runReminderCheck(show: ShowFn, canNotify: boolean, now: Da
   for (const item of due) {
     try {
       await db.alerts.add({
-        id: uid(),
+        // Deterministic id: two synced devices that fire the same reminder produce the SAME row, not a duplicate.
+        id: `reminder:${item.key}`,
         type: 'reminder',
         createdAt: now.getTime(),
+        updatedAt: now.getTime(),
         date: today,
         reminderKey: item.key,
         reminderKind: item.kind,

@@ -5,14 +5,17 @@
 ## Stack
 React 19 · TypeScript · Vite · Tailwind CSS v4 · Dexie (IndexedDB) · `vite-plugin-pwa` (Workbox, `injectManifest`) · `tesseract.js` (self-hosted) · date-fns · papaparse · Vitest.
 
-No server. The only network requests are for the app's own static files (and the optional BYOK vision API if the user configures it).
+No Ledger-run server. By default the only network requests are for the app's own static files. Two optional, user-configured exceptions: the BYOK vision API, and **cloud sync** to the owner's own `ledger-sync` Cloudflare Worker + R2 bucket (see "Cloud sync" below). Hosting: Cloudflare Workers Static Assets (`wrangler.toml`).
 
 ## Layout
 ```
 src/
-  db/          types.ts (schema types) · db.ts (Dexie) · seed.ts (sample data)
+  db/          types.ts (schema types) · db.ts (Dexie, updatedAt hooks, deleteRecord) · seed.ts (sample data)
   lib/         money · dates · finance (burn/cashflow) · reminders · actions (mark paid/cancelled)
                parser (receipt text) · ocr · vision (BYOK) · backup (JSON) · csv · notify
+  sync/        snapshot · merge · sanitize · envelope (AES-GCM) · httpTransport · syncEngine · syncService
+               config/configStore · errors · useAutoSync            (page-only; the service worker never syncs)
+worker/        sync-worker.js · wrangler.toml (the separate `ledger-sync` Worker) · fake-r2.js (tests)
   hooks/       usePlatform (install / online / storage) · useData (live queries, useLookups, useSetting)
   components/  Layout, StatusBits, TodayBanner, CancelDialog, SubscriptionForm, SubscriptionCard,
                TransactionForm, DeclineForm, ui (primitives), icons
@@ -28,7 +31,7 @@ public/        icons, favicon, ocr/ (generated, git-ignored)
 Authoritative types: [`src/db/types.ts`](src/db/types.ts). Store definitions: [`src/db/db.ts`](src/db/db.ts).
 
 ```ts
-db.version(1).stores({
+db.version(1).stores({            // frozen — never edit
   accounts:        'id, email',
   payment_methods: 'id, last4',
   subscriptions:   'id, status, kind, category, nextChargeDate, trialEndDate, paymentMethodId, accountId',
@@ -36,7 +39,11 @@ db.version(1).stores({
   alerts:          'id, type, date, createdAt, paymentMethodId, &reminderKey',
   settings:        'key',
 })
+db.version(2).stores({            // v1 stores + tombstones (frozen too)
+  tombstones:      'id, table, deletedAt',
+}).upgrade(/* backfill updatedAt = createdAt (or 0) on accounts, cards, transactions, alerts */)
 ```
+Every synced row carries `updatedAt` (epoch ms, set by Dexie `creating`/`updating` hooks). Deleting a synced row goes through `deleteRecord(table, id)`, which also writes a **tombstone** `{id:'table:rowId', table, rowId, deletedAt}` in the same transaction. Sync/restore/upgrade writes are flagged with `markSyncTransaction(tx)` so the hooks leave their timestamps alone and don't trigger "local edit" auto-sync. Reminder alert ids are deterministic (`reminder:<reminderKey>`) so two devices that both fire the same reminder converge on one row.
 
 ```mermaid
 erDiagram
@@ -54,7 +61,8 @@ erDiagram
 | `subscriptions` | Trials, paid subs, bills, cancelled — one table, `status` discriminates | `status: trial\|active\|cancelled`, `costCents`, `taxCents`, `cadence`, `nextChargeDate`, `autopay`, `autopayDiscountCents`, `trialEndDate`, `autoConverts`, `cancelledOn`, `accessEndDate`, `platform`, `manageUrl`, `lineItems[]`, `notes` |
 | `transactions` | One ledger: `income` · `expense` · `bill_payment` | `amountCents`, `date`, `recurring` |
 | `alerts` | Card-decline log **and** reminder de-dup records | `type: decline\|reminder`, `reminderKey` (unique) |
-| `settings` | Key/value prefs | notification hour, BYOK config, dismissed banners |
+| `tombstones` | Remembered deletions (sync) | `id = table:rowId`, `table`, `rowId`, `deletedAt` |
+| `settings` | Key/value prefs (device-local, **never synced**) | notification hour, BYOK config (`vision`), sync config (`sync`), dismissed banners |
 
 Design decisions
 - **UUID string keys** → backups from two devices merge without id collisions.
@@ -93,13 +101,28 @@ Strictness: the only date that can match is *tomorrow's due date*, so reminders 
 3. `lib/parser.ts` (pure, unit-tested) extracts service, cost, cadence, dates, card last 4, email, URL with confidence-free heuristics.
 4. Result pre-fills `SubscriptionForm`; nothing is saved until the user confirms.
 
+## Cloud sync (optional)
+```
+ device A ─┐                     ┌─ ledger-sync Worker ── R2 object ledger-data.json
+ device B ─┼─ HTTPS + Bearer ───▶│  GET/PUT /sync (ETag, If-Match / If-None-Match → 412), GET /ping
+ device C ─┘                     └─ CORS allow-list, constant-time token check, 10 MB cap
+```
+- **Why a second Worker:** the static `ledger` Worker has no state and no secrets. `ledger-sync` holds the R2 binding and the `SYNC_TOKEN` secret, so the browser never sees an R2/Cloudflare credential — only the Worker URL and the shared token. (Same two-Worker shape as the owner's Boundless app.)
+- **Model:** whole-snapshot. The cloud object is a normal Ledger JSON backup (+ tombstones), optionally wrapped in an AES-256-GCM envelope (PBKDF2-SHA256, 250k iterations) when the user sets a passphrase.
+- **Round:** pull → decrypt → sanitize → merge into local Dexie in one transaction → if different from the cloud copy, conditional `PUT` with the ETag → on 412 loop (max 4). R2's `onlyIf` makes the compare-and-swap atomic, so concurrent devices can't silently overwrite each other.
+- **Merge (`sync/merge.ts`, pure):** per-row last-writer-wins on `updatedAt` (tie → local); tombstones win when `deletedAt >= updatedAt`, a later edit revives; tombstones are table-scoped; `reminderKey` duplicates collapse. Idempotent, commutative.
+- **Trust boundary:** cloud/backup data is treated as untrusted — `sync/sanitize.ts` rebuilds rows from a whitelist (http(s)-only URLs, enum clamping, `last4` must be 4 digits, unknown fields dropped, newer schema refused).
+- **Triggers & concurrency:** launch, foreground (≥2 min), `online`, 20 s after local edits; single-flight per tab plus a `navigator.locks` lock across tabs. Dormant (no network at all) until enabled + configured. The service worker never syncs.
+- **Not synced:** `settings` (notification hour, BYOK key, the sync config itself).
+- **Module boundary:** `src/sync/*` and `lib/backup.ts` are page-only; the DB hooks in `db/db.ts` stay UI-free (they expose `onLocalChange` rather than importing sync).
+
 ## Backup / restore
-- **JSON**: full snapshot of all tables (`BackupFile`, `schemaVersion`). Restore = *Replace* (transactional clear + bulkAdd) or *Merge* (`bulkPut` by id).
+- **JSON**: full snapshot of the five tables + tombstones (`BackupFile`, `schemaVersion` 2; v1 files still import). Restore = *Replace* (this device becomes the file; local-only rows get tombstones) or *Merge* (the sync merge rules). Secret settings (`vision`, `sync`) are neither exported nor imported. Import goes through the same sanitizer as cloud data.
 - **CSV**: flat `subscriptions.csv` and `transactions.csv`; subscription CSV carries account email and card network/last4/expiry and re-links/creates them on import.
 - `navigator.storage.persist()` is requested so the browser doesn't evict IndexedDB under storage pressure; Settings shows whether it was granted. **Backups remain the real safety net** (clearing site data or uninstalling on iOS can wipe IndexedDB).
 
 ## Security & privacy
-Only card last 4 + expiry are stored — never full PANs/CVVs. The BYOK API key is stored in IndexedDB on-device and sent only to the endpoint the user configures; the UI warns that screenshots are sent to that provider when enabled. Default OCR path is 100% on-device.
+Only card last 4 + expiry are stored — never full PANs/CVVs. The BYOK API key is stored in IndexedDB on-device and sent only to the endpoint the user configures; the UI warns that screenshots are sent to that provider when enabled. Default OCR path is 100% on-device. Sync token/passphrase stay on-device in `settings['sync']` (never backed up or synced); the Worker's `SYNC_TOKEN` is a Wrangler secret. Optional passphrase makes the cloud copy ciphertext-only.
 
 ## Testing
-Vitest unit tests cover the pure logic (parser, finance, reminders strictness, date arithmetic, CSV round-trip, backup round-trip against `fake-indexeddb`). Build verification: `npm run build` must emit `dist/sw.js`, `dist/manifest.webmanifest` and a precache manifest.
+Vitest (60 tests) covers the pure logic (parser, finance, reminders strictness, date arithmetic, CSV round-trip, backup round-trip against `fake-indexeddb`) and sync: the real Worker script runs in-process against an in-memory R2 fake, and multi-device scenarios use per-device fake databases (`src/test/syncHarness.ts`). Build verification: `npm run build` must emit `dist/sw.js`, `dist/manifest.webmanifest` and a precache manifest.

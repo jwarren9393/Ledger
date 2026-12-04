@@ -127,12 +127,12 @@ function Form({ editing, draft, onClose, onSaved }: { editing?: Subscription; dr
           const email = newEmail.trim().toLowerCase()
           const existing = await db.accounts.where('email').equals(email).first()
           accountId = existing?.id ?? uid()
-          if (!existing) await db.accounts.add({ id: accountId, email, createdAt: Date.now() })
+          if (!existing) await db.accounts.add({ id: accountId, email, createdAt: Date.now(), updatedAt: Date.now() })
         }
         if (cardSel === '__new') {
           const existing = (await db.payment_methods.where('last4').equals(newLast4).toArray()).find((c) => c.network === newNetwork)
           paymentMethodId = existing?.id ?? uid()
-          if (!existing) await db.payment_methods.add({ id: paymentMethodId, network: newNetwork, last4: newLast4, ...parseExp(newExp), createdAt: Date.now() })
+          if (!existing) await db.payment_methods.add({ id: paymentMethodId, network: newNetwork, last4: newLast4, ...parseExp(newExp), createdAt: Date.now(), updatedAt: Date.now() })
         }
         const lineItems: LineItem[] = lines.filter((l) => l.label.trim()).map((l) => ({ label: l.label.trim(), costCents: parseMoney(l.cost) ?? 0 }))
         const now = Date.now()

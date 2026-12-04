@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
+import { CloudSyncSection } from '../components/CloudSync'
 import { Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Toggle } from '../components/ui'
 import { db } from '../db/db'
 import { seedSample } from '../db/seed'
@@ -55,7 +56,7 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Backup, notifications and app install. Everything here is local to this device." />
+      <PageHeader title="Settings" subtitle="Backup, optional cloud sync, notifications and app install. Settings are local to this device." />
       {msg && (
         <p role="status" className={`mb-4 rounded-lg px-3 py-2 text-sm ${msg.tone === 'ok' ? 'bg-emerald-950 text-emerald-300' : 'bg-red-950 text-red-300'}`}>
           {msg.text}
@@ -146,7 +147,14 @@ export default function Settings() {
           <Button onClick={() => subsCsvRef.current?.click()}>Import subscriptions CSV…</Button>
           <Button onClick={() => txCsvRef.current?.click()}>Import transactions CSV…</Button>
         </div>
-        <p className="text-xs text-zinc-500">CSV imports add rows (they don't replace). JSON backups never include your vision API key.</p>
+        <p className="text-xs text-zinc-500">CSV imports add rows (they don't replace). JSON backups never include your vision API key or cloud-sync token/passphrase.</p>
+      </Section>
+
+      <Section
+        title="Cloud sync (optional)"
+        desc="Keep several devices in step through your own Cloudflare Worker + R2 bucket — no Ledger server, no account. Off until you set it up; nothing leaves this device while it is off."
+      >
+        <CloudSyncSection />
       </Section>
 
       <Section title="Storage" desc="Ledger asks the browser to keep this data permanently, but clearing site data or uninstalling can still erase it.">
@@ -191,11 +199,11 @@ export default function Settings() {
       <Section title="Data">
         <div className="flex flex-wrap gap-2">
           <Button onClick={async () => { if ((await db.subscriptions.count()) && !confirm('Add sample data alongside your existing data?')) return; await seedSample(); ok('Sample data added.') }}>Load sample data</Button>
-          <Button variant="danger" onClick={async () => { if (confirm('Delete ALL Ledger data on this device? This cannot be undone. Export a backup first.')) { await wipeAll(); ok('All data deleted.') } }}>Delete all data</Button>
+          <Button variant="danger" onClick={async () => { if (confirm('Delete ALL Ledger data on this device? This cannot be undone. Export a backup first. (If cloud sync is on, the deletion spreads to your other devices.)')) { await wipeAll(); ok('All data deleted.') } }}>Delete all data</Button>
         </div>
       </Section>
 
-      <p className="pb-4 text-center text-xs text-zinc-600">Ledger 1.0 · local-first · no accounts, no servers</p>
+      <p className="pb-4 text-center text-xs text-zinc-600">Ledger 1.0 · local-first · no accounts · optional sync through your own Cloudflare Worker</p>
 
       <Modal open={!!pending} onClose={() => setPending(null)} title="Restore backup">
         {pending && (
@@ -206,11 +214,11 @@ export default function Settings() {
             </p>
             <label className="flex items-start gap-2 text-sm">
               <input type="radio" className="mt-1" checked={pending.mode === 'merge'} onChange={() => setPending({ ...pending, mode: 'merge' })} />
-              <span><b>Merge</b> — add/update items by id, keep everything else (safe for moving between devices).</span>
+              <span><b>Merge</b> — newest edit wins per item, items only on this device are kept (safe for moving between devices).</span>
             </label>
             <label className="flex items-start gap-2 text-sm">
               <input type="radio" className="mt-1" checked={pending.mode === 'replace'} onChange={() => setPending({ ...pending, mode: 'replace' })} />
-              <span><b className="text-red-300">Replace</b> — erase current data and use only this backup.</span>
+              <span><b className="text-red-300">Replace</b> — erase current data and use only this backup (with cloud sync on, other devices follow).</span>
             </label>
             <div className="flex justify-end gap-2">
               <Button onClick={() => setPending(null)}>Cancel</Button>

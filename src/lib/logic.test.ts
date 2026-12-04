@@ -70,10 +70,10 @@ describe('finance', () => {
   it('cashflow: recurring income carries forward, bill payments are not double counted', () => {
     const subs = [mk({ costCents: 20000 })]
     const txns = [
-      { id: '1', type: 'income' as const, description: 'Pay', amountCents: 100000, date: '2026-10-01', recurring: true, createdAt: 0 },
-      { id: '2', type: 'expense' as const, description: 'Food', amountCents: 15000, date: '2026-12-05', createdAt: 0 },
-      { id: '3', type: 'expense' as const, description: 'Food Nov', amountCents: 99999, date: '2026-11-05', createdAt: 0 },
-      { id: '4', type: 'bill_payment' as const, description: 'Sub', amountCents: 20000, date: '2026-12-02', createdAt: 0 },
+      { id: '1', type: 'income' as const, description: 'Pay', amountCents: 100000, date: '2026-10-01', recurring: true, createdAt: 0, updatedAt: 0 },
+      { id: '2', type: 'expense' as const, description: 'Food', amountCents: 15000, date: '2026-12-05', createdAt: 0, updatedAt: 0 },
+      { id: '3', type: 'expense' as const, description: 'Food Nov', amountCents: 99999, date: '2026-11-05', createdAt: 0, updatedAt: 0 },
+      { id: '4', type: 'bill_payment' as const, description: 'Sub', amountCents: 20000, date: '2026-12-02', createdAt: 0, updatedAt: 0 },
     ]
     const c = monthlyCashflow(txns, subs, '2026-12')
     expect(c.incomeCents).toBe(100000)
@@ -172,7 +172,8 @@ describe('db-backed flows', () => {
     await restoreBackup(json, 'replace')
     const after = await buildBackup()
     expect(after.data.subscriptions).toHaveLength(before.data.subscriptions.length)
-    expect(after.data.payment_methods).toEqual(before.data.payment_methods)
+    // "Replace" stamps restored rows with the restore time (so they also win over older deletions elsewhere)
+    expect(after.data.payment_methods.map(({ updatedAt: _u, ...rest }) => rest)).toEqual(before.data.payment_methods.map(({ updatedAt: _u, ...rest }) => rest))
     // merge twice is idempotent
     await restoreBackup(json, 'merge')
     expect((await db.subscriptions.count())).toBe(before.data.subscriptions.length)

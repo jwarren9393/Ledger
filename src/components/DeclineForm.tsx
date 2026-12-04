@@ -33,6 +33,7 @@ function Form({ cardId, editing, onClose }: { cardId?: string; editing?: AlertEn
     if (!isValidISO(date)) return setError('Pick a valid date.')
     await db.alerts.put({
       ...(editing ?? { id: uid(), createdAt: Date.now() }),
+      updatedAt: Date.now(),
       type: 'decline',
       date,
       paymentMethodId: card,

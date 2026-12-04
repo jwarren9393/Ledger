@@ -9,10 +9,10 @@ export async function seedSample(now: Date = new Date()): Promise<void> {
   const d = (n: number) => addDaysISO(today, n)
   const t = Date.now()
 
-  const personal: Account = { id: uid(), email: 'jakwan@example.com', label: 'Personal', createdAt: t }
-  const work: Account = { id: uid(), email: 'jakwan.work@example.com', label: 'Work / dev', createdAt: t }
-  const visa: PaymentMethod = { id: uid(), network: 'Visa', last4: '0741', expMonth: 9, expYear: now.getFullYear() + 2, createdAt: t }
-  const mc: PaymentMethod = { id: uid(), network: 'Mastercard', last4: '4508', expMonth: now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2, expYear: now.getFullYear() + (now.getMonth() + 2 > 12 ? 1 : 0), createdAt: t }
+  const personal: Account = { id: uid(), email: 'jakwan@example.com', label: 'Personal', createdAt: t, updatedAt: t }
+  const work: Account = { id: uid(), email: 'jakwan.work@example.com', label: 'Work / dev', createdAt: t, updatedAt: t }
+  const visa: PaymentMethod = { id: uid(), network: 'Visa', last4: '0741', expMonth: 9, expYear: now.getFullYear() + 2, createdAt: t, updatedAt: t }
+  const mc: PaymentMethod = { id: uid(), network: 'Mastercard', last4: '4508', expMonth: now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2, expYear: now.getFullYear() + (now.getMonth() + 2 > 12 ? 1 : 0), createdAt: t, updatedAt: t }
 
   const base = { taxCents: 0, createdAt: t, updatedAt: t }
   const subs: Subscription[] = [
@@ -42,13 +42,13 @@ export async function seedSample(now: Date = new Date()): Promise<void> {
   ]
 
   const tx: Transaction[] = [
-    { id: uid(), type: 'income', description: 'Paycheck', amountCents: 520000, date: addDaysISO(today, -(now.getDate() - 1)), category: 'Salary', recurring: true, createdAt: t },
-    { id: uid(), type: 'expense', description: 'Groceries', amountCents: 18640, date: d(-3), category: 'Food', createdAt: t },
-    { id: uid(), type: 'expense', description: 'Gas', amountCents: 5210, date: d(-1), category: 'Transport', createdAt: t },
+    { id: uid(), type: 'income', description: 'Paycheck', amountCents: 520000, date: addDaysISO(today, -(now.getDate() - 1)), category: 'Salary', recurring: true, createdAt: t, updatedAt: t },
+    { id: uid(), type: 'expense', description: 'Groceries', amountCents: 18640, date: d(-3), category: 'Food', createdAt: t, updatedAt: t },
+    { id: uid(), type: 'expense', description: 'Gas', amountCents: 5210, date: d(-1), category: 'Transport', createdAt: t, updatedAt: t },
   ]
 
   const decline: AlertEntry = {
-    id: uid(), type: 'decline', createdAt: t, date: d(-2), paymentMethodId: mc.id,
+    id: uid(), type: 'decline', createdAt: t, updatedAt: t, date: d(-2), paymentMethodId: mc.id,
     subscriptionIds: subs.filter((s) => s.paymentMethodId === mc.id && s.status !== 'cancelled').map((s) => s.id),
     message: 'Card declined at Google Play — bank flagged as suspicious.', resolved: false,
   }

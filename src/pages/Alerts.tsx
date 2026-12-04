@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { DeclineFormModal } from '../components/DeclineForm'
 import { Badge, Button, Card, EmptyState, PageHeader } from '../components/ui'
-import { db } from '../db/db'
+import { db, deleteRecord } from '../db/db'
 import type { AlertEntry } from '../db/types'
 import { useAlerts, useLookups, useSubs } from '../hooks/useData'
 import { fmtDate } from '../lib/dates'
@@ -45,7 +45,7 @@ export default function Alerts() {
                     <div className="flex gap-1.5">
                       <Button size="sm" onClick={() => void db.alerts.update(a.id, { resolved: !a.resolved })}>{a.resolved ? 'Reopen' : 'Mark resolved'}</Button>
                       <Button size="sm" variant="ghost" onClick={() => setModal({ editing: a })}>Edit</Button>
-                      <Button size="sm" variant="ghost" className="text-red-300" aria-label="Delete alert" onClick={() => confirm('Delete this alert?') && void db.alerts.delete(a.id)}>✕</Button>
+                      <Button size="sm" variant="ghost" className="text-red-300" aria-label="Delete alert" onClick={() => confirm('Delete this alert?') && void deleteRecord('alerts', a.id)}>✕</Button>
                     </div>
                   </div>
                   {a.message && <p className="mt-2 text-sm text-zinc-300">{a.message}</p>}

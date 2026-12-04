@@ -33,4 +33,37 @@ The Worker name in the dashboard must stay `ledger` (it must match `name` in `wr
 
 ## 3. Cloud sync (`ledger-sync` Worker + R2)
 
-See the "Cloud sync" section appended below.
+Optional. Ledger works fully without it; sync only does anything once a device is configured in **Settings → Cloud sync**.
+
+### 3.1 One-time provisioning (already done for the owner's account)
+```powershell
+npx wrangler r2 bucket create ledger-sync                    # private bucket (never public)
+npx wrangler deploy -c worker/wrangler.toml                  # publishes https://ledger-sync.<subdomain>.workers.dev
+npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml   # paste a long random token (e.g. 32 random bytes, base64url)
+```
+`worker/wrangler.toml` holds only non-secret config: the R2 binding, `OBJECT_KEY` and `ALLOWED_ORIGIN` (comma-separated browser origins allowed by CORS — add your own domain here if you ever host the app elsewhere, then redeploy). The token itself exists only as a Wrangler secret and in each device's Settings.
+
+Quick check without the app (replace values):
+```powershell
+curl.exe -H "Authorization: Bearer <token>" https://ledger-sync.<subdomain>.workers.dev/ping   # → {"ok":true,"hasData":false,"size":0}
+curl.exe https://ledger-sync.<subdomain>.workers.dev/ping                                     # → 401
+```
+
+### 3.2 Adding a device
+Open the app on the device → **Settings → Cloud sync** → paste the **Sync Worker URL** and **Sync token** (and the passphrase if you use one) → **Test connection** → switch **Sync this device with the cloud** on. The first device uploads its data; later devices pull it and merge with anything they already have (nothing is lost — newest edit per item wins, deletions propagate).
+
+### 3.3 Token rotation / revoking a device
+Run `npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml` with a new value; every device then shows "token was rejected" until the new one is pasted. There is no per-device revocation (single shared token).
+
+### 3.4 Encryption passphrase
+Optional; enter the **same** passphrase on every device. The data in R2 is then ciphertext only. Changing it: set the new one on one device and Sync now — that device re-encrypts the cloud copy; other devices will report "wrong passphrase" until updated. **A forgotten passphrase cannot be recovered** — the cloud copy becomes unreadable (local data and JSON backups are unaffected; you could clear the R2 object and re-upload from a device).
+
+### 3.5 Limits & behavior worth knowing
+- The whole dataset is one R2 object; the Worker rejects uploads over 10 MB.
+- Two devices editing the *same item* offline: the later edit (by device clock) wins the whole item.
+- Deleted items are remembered as tombstones indefinitely (tiny).
+- Sync runs on app launch, return to foreground, reconnect and ~20 s after edits. It does not run in the background while the app is closed.
+- To wipe the cloud copy: `npx wrangler r2 object delete ledger-sync/ledger-data.json --remote`.
+
+### 3.6 Verification status
+Verified against the live Worker on 2026-12-04: auth failures, empty bucket ping, first upload, second-device pull, deletion propagation, post-edit auto-sync, Forget settings (see PROJECT_REFERENCE §11.1). Not verified: iOS/Android installed PWAs, encrypted sync in a live browser (unit-tested only).

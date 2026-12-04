@@ -12,7 +12,7 @@ Ledger is a **local-first, installable PWA** that answers three questions at a g
 2. *What is due or renewing tomorrow, and which card will pay for it?*
 3. *If a card declines, expires or is replaced, what breaks?*
 
-All data lives in IndexedDB on the user's device. There is **no backend, no account, no telemetry**. Backups are user-controlled JSON/CSV files.
+All data lives in IndexedDB on the user's device. There is **no Ledger-run backend, no account, no telemetry**. Backups are user-controlled JSON/CSV files. Optionally the user can sync devices through their *own* Cloudflare Worker + R2 bucket (§3.5).
 
 ## 2. Users & platforms
 
@@ -55,6 +55,20 @@ Single user (Jakwan), several cards and several account emails. Primary device i
 | S4 | Notification actions: **Mark Paid** / **Mark Cancelled** (trials: Mark Cancelled / Open cancel page) | 🟡 Actions render on Chromium/Android/desktop; iOS and Firefox don't support notification action buttons — use in-app banner |
 | S5 | Decline / billing alert log linked to a card and the affected subscriptions | ✅ |
 
+### 3.5 Hosting & optional cloud sync
+| # | Requirement | Status |
+|---|---|---|
+| H1 | Hosted as a static PWA on Cloudflare Workers (Static Assets), installable over HTTPS | ✅ deployed at `https://ledger.jakwanwwarren.workers.dev` |
+| H2 | Auto-deploy from GitHub `main` | 🟡 documented dashboard steps (`docs/cloudflare-setup.md` §2); not linked yet — manual `npx wrangler deploy` works |
+| Y1 | Sync is **opt-in and dormant**: with it off, no network request is made | ✅ |
+| Y2 | Cross-device sync via the owner's own `ledger-sync` Worker + R2; browser holds only Worker URL + bearer token (never R2 credentials) | ✅ |
+| Y3 | Per-item newest-edit-wins merge; deletions propagate (tombstones); an edit after a delete revives the item | ✅ |
+| Y4 | Safe concurrent writes (ETag preconditions, retry on conflict); two tabs never upload together | ✅ (live two-device test passed; cross-tab lock unit-level only) |
+| Y5 | Optional end-to-end encryption (passphrase → AES-256-GCM) | ✅ unit-tested; not exercised in a live browser |
+| Y6 | Secrets (sync token/passphrase, BYOK key) never synced or exported; cloud/backup data sanitized before use | ✅ |
+| Y7 | Auto-sync on launch, foreground, reconnect and shortly after edits; manual "Sync now" | ✅ (OS-level background sync not provided) |
+| Y8 | Field-level merge; tombstone pruning | ⬜ |
+
 ## 4. Reminder semantics (precise)
 
 - Reminder *trigger date* = `dueDate − 1 calendar day` in the device's local timezone.
@@ -67,10 +81,10 @@ Single user (Jakwan), several cards and several account emails. Primary device i
 Browsers have **no reliable "wake at a precise time" API without a server** (the Notification Triggers API was withdrawn). Ledger therefore checks on: app launch, tab/app foreground, an hourly in-page timer, and — where supported (installed Chromium PWAs) — Periodic Background Sync from the service worker. If you never open the app and your OS doesn't grant periodic sync, a reminder can be missed. The Today/Tomorrow banner is the guaranteed fallback.
 
 ## 5. Non-goals (v1)
-Bank sync / Plaid, multi-user, cloud sync, multi-currency, receipts storage, push from a server.
+Bank sync / Plaid, multi-user, multi-currency, receipts storage, push from a server.
 
 ## 6. Open questions / backlog
-- ⬜ End-to-end encrypted optional cloud sync (user-supplied storage).
+- ✅ (done, §3.5) End-to-end encrypted optional cloud sync on user-supplied storage.
 - ⬜ Per-item reminder lead-time overrides (currently fixed at exactly 1 day by requirement).
 - ⬜ Email-forward ingestion (needs a server; conflicts with zero-backend goal).
 - ⬜ Budget envelopes by category.

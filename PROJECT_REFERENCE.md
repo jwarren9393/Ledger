@@ -4,13 +4,13 @@
 > **Living doc:** must be updated in the same change as any code change that alters behavior, UI, data, config or structure (see rule in [AGENTS.md](AGENTS.md)).
 > Companion docs: [README](README.md) · [AGENTS](AGENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [PRD](PRD.md).
 
-Last verified against code: Ledger 1.0 (initial build). Status key used below: ✅ built and verified in a real browser · 🧪 built and covered by unit tests only · ⚠️ built but not verifiable in the dev environment (needs a real device/permission) — see §20.
+Last verified against code: Ledger 1.0 + Cloudflare hosting + optional R2 cloud sync (Dexie schema v2). Status key used below: ✅ built and verified in a real browser · 🧪 built and covered by unit tests only · ⚠️ built but not verifiable in the dev environment (needs a real device/permission) — see §20.
 
 ---
 
 ## 1. What Ledger is
 
-A **local-first, installable Progressive Web App** for personal finance, recurring-bill and subscription management. Single user, no accounts, **no backend**, no telemetry. All data is in the browser's IndexedDB. It is **mobile-first** (bottom tab bar) and **desktop-responsive** (left sidebar), **dark-mode only**.
+A **local-first, installable Progressive Web App** for personal finance, recurring-bill and subscription management. Single user, no accounts, **no backend of its own**, no telemetry. All data is in the browser's IndexedDB. Optionally (off by default) devices can be kept in step through the **owner's own** Cloudflare Worker + R2 bucket (§11.1) — still no Ledger-run server and no third-party service. It is **mobile-first** (bottom tab bar) and **desktop-responsive** (left sidebar), **dark-mode only**.
 
 Core questions it answers:
 1. What am I really paying per month — and what will I pay if I forget to cancel active trials?
@@ -34,11 +34,13 @@ Owner context: the user (Jakwan) has several cards (e.g. `Visa ••••0741`
 | Dates | `date-fns` 4 |
 | CSV | `papaparse` |
 | Icons | `sharp` script rasterizes an SVG definition into PNGs |
-| Tests | Vitest 5, `fake-indexeddb` |
+| Hosting | Cloudflare **Workers Static Assets** (`wrangler.toml`, worker `ledger`) → `https://ledger.jakwanwwarren.workers.dev`; cache rules in `public/_headers` |
+| Cloud sync (optional) | Second Worker `ledger-sync` (`worker/sync-worker.js`, plain JS) + R2 bucket `ledger-sync`; client engine in `src/sync/` (see §11.1) |
+| Tests | Vitest 5, `fake-indexeddb` (60 tests; the real sync Worker runs in-process over a fake R2 bucket) |
 | Typecheck | `tsc --noEmit` (TypeScript 7) — part of `npm run build` |
 | Package manager | npm |
 
-Scripts (`package.json`): `dev` (`predev` copies OCR assets), `build` (`prebuild` copies OCR assets; then `tsc --noEmit && vite build`), `preview`, `test`, `typecheck`, `icons`, `ocr-assets`.
+Scripts (`package.json`): `dev` (`predev` copies OCR assets), `build` (`prebuild` copies OCR assets; then `tsc --noEmit && vite build`), `preview`, `test`, `typecheck`, `icons`, `ocr-assets`. Deploy commands (not npm scripts): `npx wrangler deploy` (app, after `npm run build`) and `npx wrangler deploy -c worker/wrangler.toml` (sync Worker).
 
 Dev environment notes: Windows + PowerShell; project path contains spaces (`C:\Users\Jay\Git and Cursor\Git Repos\Ledger`) — quote paths. GitHub: private repo `jwarren9393/Ledger`, remote `origin`, branch `main`.
 
@@ -85,7 +87,7 @@ Manifest shortcuts: `/#/trials` ("Active Trials") and `/#/import` ("Import Recei
 
 ---
 
-## 5. Data model (IndexedDB database `ledger`, Dexie schema version 1)
+## 5. Data model (IndexedDB database `ledger`, Dexie schema version 2)
 
 Authoritative: `src/db/types.ts` (types), `src/db/db.ts` (stores). Rules: **UUID string primary keys** (`crypto.randomUUID`, fallback generator), **money = integer cents**, **dates = local `YYYY-MM-DD` strings**, timestamps = epoch ms.
 
@@ -96,7 +98,9 @@ subscriptions:   'id, status, kind, category, nextChargeDate, trialEndDate, paym
 transactions:    'id, date, type, subscriptionId'
 alerts:          'id, type, date, createdAt, paymentMethodId, &reminderKey'   // reminderKey is UNIQUE
 settings:        'key'
+tombstones:      'id, table, deletedAt'                                       // added in v2 (sync)
 ```
+(`version(1)` is frozen; `version(2)` repeats the v1 stores, adds `tombstones` and an `upgrade` that backfills `updatedAt = createdAt` on every synced row. `SCHEMA_VERSION = 2` in `types.ts`. Dexie stores the version ×10, so DevTools shows 20.)
 
 ### 5.1 Enumerations
 - `Category`: `Digital Subscriptions`, `Housing / Storage`, `Mobile / Utilities`, `Insurance`, `Other`.
@@ -106,18 +110,20 @@ settings:        'key'
 - `TransactionType`: `income | expense | bill_payment`. `AlertType`: `decline | reminder`. `ReminderKind`: `trial-end | renewal | manual-due`.
 
 ### 5.2 Tables
-- **Account** `{id, email, label?, notes?, createdAt}` — a login/email that owns subscriptions. Emails stored lowercased.
-- **PaymentMethod** `{id, network, last4, expMonth?, expYear?(4-digit), nickname?, createdAt}` — **only last 4 and expiry** are ever stored.
+- **Every synced row** (Account, PaymentMethod, Subscription, Transaction, AlertEntry) carries `createdAt` and **`updatedAt`** (epoch ms; "last local edit"). `updatedAt` is stamped explicitly by writers **and** enforced by Dexie hooks in `db.ts` (`creating` fills it if missing, `updating` bumps it on every `update/put/modify`) — except in transactions flagged by `markSyncTransaction` (the sync engine, backup restore and the v2 upgrade), which keep the timestamps they compute.
+- **Account** `{id, email, label?, notes?, createdAt, updatedAt}` — a login/email that owns subscriptions. Emails stored lowercased.
+- **PaymentMethod** `{id, network, last4, expMonth?, expYear?(4-digit), nickname?, createdAt, updatedAt}` — **only last 4 and expiry** are ever stored.
 - **Subscription** `{id, name, kind, category, status, costCents, taxCents, cadence, nextChargeDate?, autopay, autopayDiscountCents?, trialEndDate?, autoConverts?, cancelledOn?, accessEndDate?, accountId?, paymentMethodId?, platform, manageUrl?, lineItems?: {label, costCents}[], notes?, createdAt, updatedAt}`.
   - One table for all lifecycle stages; `status` discriminates. Cancelling is a state transition (history preserved).
   - **For trials**, `costCents/taxCents/cadence` are the **post-trial price**; `trialEndDate` is the end; `autoConverts=true` means it charges the card (and `nextChargeDate = trialEndDate`, `autopay=true`); `autoConverts=false` is a no-charge promo (`nextChargeDate` undefined).
   - `autopayDiscountCents` = monthly savings available if the user enrolls in AutoPay (only kept when `autopay=false`, non-trial, non-cancelled).
-- **Transaction** `{id, type, description, amountCents (always positive), date, category?, recurring?, subscriptionId?, paymentMethodId?, createdAt}`.
+- **Transaction** `{id, type, description, amountCents (always positive), date, category?, recurring?, subscriptionId?, paymentMethodId?, createdAt, updatedAt}`.
   - `income` (`recurring:true` ⇒ counts in every month from `date`'s month onward), `expense` (one-off, counts in its own month), `bill_payment` (created by Mark Paid; history only).
-- **AlertEntry** `{id, type, createdAt, date, …}`
+- **AlertEntry** `{id, type, createdAt, updatedAt, date, …}`
   - decline: `paymentMethodId, subscriptionIds[], message?, resolved?`
-  - reminder (also the de-dup record): `reminderKey` = `"<subId>:<dueDate>:<kind>"`, `reminderKind, subscriptionId, dueDate, message`.
-- **Setting** `{key, value}` — keys in use: `notifyHour` (number 0–23, default 9), `vision` (`{enabled, baseUrl, model, apiKey}`).
+  - reminder (also the de-dup record): `reminderKey` = `"<subId>:<dueDate>:<kind>"`, `reminderKind, subscriptionId, dueDate, message`. Its `id` is **deterministic** (`reminder:<reminderKey>`) so two synced devices that fire the same reminder create the *same* row (older rows keep their random ids; merge de-dupes by `reminderKey`).
+- **Tombstone** `{id: "<table>:<rowId>", table, rowId, deletedAt}` — a remembered deletion for one of the five tables above, so a merge with another device can never resurrect it. Written by `deleteRecord()` / `deleteRecords()` in `db.ts` (the **only** correct way to delete a synced row), and by Replace-restore and Delete-all-data. Never garbage-collected (tiny).
+- **Setting** `{key, value}` — device-local, **never synced** — keys in use: `notifyHour` (number 0–23, default 9), `vision` (`{enabled, baseUrl, model, apiKey}`), `sync` (`SyncConfig`, §11.1; holds the token/passphrase). `vision` and `sync` are the `SECRET_SETTINGS`: excluded from backups, ignored on restore, kept on Replace.
 
 ### 5.3 Other browser storage
 - `localStorage['ledger.iosBannerDismissed']='1'` — iOS banner dismissed.
@@ -125,7 +131,7 @@ settings:        'key'
 - Cache Storage: `workbox-precache-v2-…` (app shell), `ocr-assets-v1` (OCR engine). Tesseract also keeps its own language cache in IndexedDB.
 
 ### 5.4 Schema changes
-Never edit `version(1)`. Add `this.version(2).stores({...}).upgrade(...)` and bump `SCHEMA_VERSION` in `types.ts`; backups newer than the app's version are rejected.
+Never edit `version(1)` or `version(2)`. Add `this.version(n+1).stores({...}).upgrade(...)` (repeat all prior stores), bump `SCHEMA_VERSION` in `types.ts`, and keep backup import (`sanitizeSnapshot`) compatible with older backups; backups/cloud snapshots newer than the app's version are rejected. Upgrade callbacks must call `markSyncTransaction(tx)` if they set `updatedAt`, or the hooks overwrite it (a unit test caught this once). Verified in a real browser: an existing v1 database upgraded to v2 on the live site.
 
 ---
 
@@ -232,13 +238,13 @@ Used for Add, Edit, Add trial and import confirmation.
 Sections, in order:
 1. **Install app** — Installed badge / Install App button / iOS instructions / generic hint; Online and "Offline cache supported" badges.
 2. **1-day-before reminders** — permission badge (granted/denied/default/unsupported); Enable notifications; (granted) Send test, **Check now** (runs the reminder check immediately); "Notify at" hour select (default 9:00 AM); honest explanation of platform limits.
-3. **Backup & restore** — Export JSON backup; Subscriptions CSV; Transactions CSV; Restore from JSON… (opens a modal showing counts with **Merge** vs **Replace** radio); Import subscriptions CSV…; Import transactions CSV…. Files > 25 MB rejected.
-4. **Storage** — persistence badge, usage/quota, Request persistence.
-5. **Offline screenshot reading** — **Prepare OCR for offline** (downloads/caches the engine by initializing a worker).
-6. **Vision API (optional BYOK)** — enable switch; base URL (default `https://api.openai.com/v1`), model (default `gpt-4o-mini`), API key (password field). Warns screenshots are sent to that provider.
-7. **Data** — Load sample data; **Delete all data** (confirm; clears the 5 data tables, keeps settings).
-Footer "Ledger 1.0 · local-first · no accounts, no servers".
-
+3. **Backup & restore** — Export JSON backup; Subscriptions CSV; Transactions CSV; Restore from JSON… (opens a modal showing counts with **Merge** — "newest edit wins per item, items only on this device are kept" — vs **Replace** — "erase current data and use only this backup (with cloud sync on, other devices follow)" radio); Import subscriptions CSV…; Import transactions CSV…. Files > 25 MB rejected.
+4. **Cloud sync (optional)** (`components/CloudSync.tsx`) ✅ — switch "Sync this device with the cloud"; status badge (On / Incomplete / Off) + "Last synced <time> · N items"; red `role="alert"` line "Last sync failed: …" when the last run errored; fields **Sync Worker URL**, **Sync token** (password input), **Encryption passphrase (optional)** (password input); buttons **Test connection** (calls `/ping`; "Connected. The cloud is empty…" / "…already holds data (N KB)" / a plain-language error), **Sync now** (disabled while off/running; shows "Syncing…"), **Forget settings…** (two-step: first click shows "Remove the address, token and passphrase from this device? (Cloud data stays.)" with **Yes, forget** / Cancel). Flipping the switch on validates the URL (https required, http only for localhost) and token, saves, and runs a sync immediately. Result text e.g. "Synced. 2 items updated here, 0 removed here." Full behavior in §11.1.
+5. **Storage** — persistence badge, usage/quota, Request persistence.
+6. **Offline screenshot reading** — **Prepare OCR for offline** (downloads/caches the engine by initializing a worker).
+7. **Vision API (optional BYOK)** — enable switch; base URL (default `https://api.openai.com/v1`), model (default `gpt-4o-mini`), API key (password field). Warns screenshots are sent to that provider.
+8. **Data** — Load sample data; **Delete all data** (confirm text warns that with cloud sync on the deletion spreads to other devices; clears the 5 data tables **and records tombstones for every row**, keeps settings).
+Page subtitle: "Backup, optional cloud sync, notifications and app install. Settings are local to this device." Footer "Ledger 1.0 · local-first · no accounts · optional sync through your own Cloudflare Worker".
 ---
 
 ## 9. Reminder engine (strict 1-day-before)
@@ -280,16 +286,42 @@ OpenAI-compatible `POST {baseUrl}/chat/completions` with `response_format: json_
 
 ---
 
-## 11. Backup, restore & CSV
+## 11. Backup, restore, CSV & cloud sync
 
-- **JSON** (`lib/backup.ts`): `BackupFile {app:'ledger', schemaVersion, exportedAt, data:{accounts, payment_methods, subscriptions, transactions, alerts, settings?}}`; `vision` setting excluded. `validateBackup` rejects non-Ledger files, missing tables, newer schema. **Merge** = `bulkPut` by id (idempotent); **Replace** = clear 5 tables (+ non-secret settings) then load; reminder rows with an already-existing `reminderKey` are skipped. Runs in one transaction.
+- **JSON** (`lib/backup.ts`): `BackupFile {app:'ledger', schemaVersion (2), exportedAt, data:{accounts, payment_methods, subscriptions, transactions, alerts, tombstones?, settings?}}`; the `SECRET_SETTINGS` (`vision`, `sync`) are excluded from exports and **ignored on import** (a hand-edited file cannot repoint sync). `validateBackup` rejects non-Ledger files, missing tables, newer schema; then `sanitizeSnapshot` rebuilds every row from a whitelist (see §11.1) — v1 backups (no `updatedAt`/tombstones) still import (`updatedAt` falls back to `createdAt`). **Merge** = the sync merge rules ("newest `updatedAt` wins per row; tombstones honoured; rows only here are kept"); **Replace** = this device becomes the file: file rows are stamped `updatedAt = now`, every local row not in the file is deleted and remembered as a tombstone, non-secret settings are cleared then loaded. One transaction; `RestoreResult` includes `skipped` (unrepairable rows). **`wipeAll`** (Delete all data) = Replace with an empty file.
 - **CSV** (`lib/csv.ts`, PapaParse):
   - Subscriptions columns: `name, kind, category, status, cost, tax, cadence, nextChargeDate, autopay, autopayDiscount, trialEndDate, autoConverts, cancelledOn, accessEndDate, accountEmail, platform, cardNetwork, cardLast4, cardExp, manageUrl, lineItems, notes`. `lineItems` is `label:amount|label:amount`. Import re-links/creates accounts (by email) and cards (by network+last4); bad rows are skipped and reported (first 3 errors shown).
   - Transactions columns: `date, type, description, amount, category, recurring, subscription` (sub linked by name).
   - **Formula-injection safe:** text cells starting with `= + - @` are prefixed with `'` on export and unprefixed on import.
   - CSV imports **add** rows (no replace/dedupe).
 
----
+### 11.1 Cloud sync (optional; `src/sync/`, `worker/`) — dormant until configured
+
+**Architecture.** Two Cloudflare Workers (same shape as the owner's Boundless app): `ledger` serves the static PWA; `ledger-sync` (`https://ledger-sync.jakwanwwarren.workers.dev`) is a tiny API in front of one R2 object (`ledger-data.json` in bucket `ledger-sync`). The browser never holds any Cloudflare/R2 key — only the Worker URL and a shared bearer token. With sync off, **no network request is ever made** (`syncNow` returns `dormant` before touching the network; unit-tested). Setup/runbook: `docs/cloudflare-setup.md`.
+
+**Worker (`worker/sync-worker.js`, `worker/wrangler.toml`).** Bindings/vars: R2 `BUCKET`→`ledger-sync`, secret `SYNC_TOKEN`, `ALLOWED_ORIGIN` = `https://ledger.jakwanwwarren.workers.dev,http://localhost:5173,http://localhost:4173`, `OBJECT_KEY=ledger-data.json`. Every route except `OPTIONS` requires `Authorization: Bearer <SYNC_TOKEN>`, compared as SHA-256 digests in constant time (401 otherwise; 500 if bucket/secret missing).
+- `GET /ping` → `{ok:true, hasData, size}`.
+- `GET /sync` → the stored JSON + `ETag` (+ `Cache-Control: no-store`), or `404 {empty:true}`.
+- `PUT /sync` → needs `If-Match: <etag>` (replace) or `If-None-Match: *` (first upload), else **428**; `Content-Type` must be JSON (**415**); body ≤ **10 MB** (**413**), non-empty and valid JSON (**400**); R2 `onlyIf` makes the write atomic → **412 `{conflict:true}`** if the object changed since the ETag. Weak-ETag (`W/"…"`) forms are accepted.
+- CORS: echoes an allowed origin (else the first), `Allow-Methods GET, PUT, OPTIONS`, `Allow-Headers Authorization, Content-Type, If-Match, If-None-Match`, `Expose-Headers ETag`; errors carry CORS headers too.
+
+**What is synced.** The five tables + tombstones, as a normal Ledger JSON backup (`{app:'ledger', schemaVersion:2, data:{…, tombstones}}`), so the object in R2 is also a restorable backup. **Never synced:** all `settings` rows (notification hour, the BYOK `vision` key, and the sync config with token/passphrase itself). Verified: neither token, passphrase nor vision key appears in the uploaded file.
+
+**Optional end-to-end encryption.** With a passphrase the backup JSON is encrypted on the device (AES-256-GCM, key = PBKDF2-SHA256, 250 000 iterations, random 16-byte salt + 12-byte IV) and stored as `{format:'ledger-sync-encrypted', version:1, kdf:'PBKDF2-SHA256', iterations, salt, iv, ciphertext}` (base64) — same envelope structure as Boundless. Cloud sees only ciphertext. Errors: `needs-passphrase` (cloud copy encrypted, none set here), `wrong-passphrase`. All devices must use the same passphrase; a lost passphrase makes the cloud copy unreadable (local data is unaffected). An unencrypted cloud copy is still readable when a passphrase is set; the next upload encrypts it.
+
+**Merge rules (`sync/merge.ts`, pure & unit-tested).** (1) A row on both sides: the copy with the larger `updatedAt` wins; tie → keep local. (2) Deletions are tombstones keyed `table:rowId` (latest `deletedAt` kept): a row stays deleted if `deletedAt >= updatedAt`; if it was edited **after** the deletion the row survives and the tombstone is dropped. (3) Tombstones are table-scoped. (4) Two different alert rows sharing a `reminderKey` collapse to the newest. Merge is idempotent and order-independent.
+
+**Sync round (`sync/syncEngine.ts`).** pull (`GET /sync`) → decrypt/validate/**sanitize** → merge into the local DB in **one** read-merge-write Dexie transaction (flagged `markSyncTransaction` so incoming `updatedAt`s are kept; rows are deleted before written so the unique `reminderKey` index can't be violated; unchanged rows untouched) → if the merged result differs from the cloud copy, `PUT` with `If-Match` (or `If-None-Match: *` for the first upload) → on **412** repeat from the pull, up to **4** attempts, then a `conflict` error ("Try again in a moment"). A brand-new empty install does not create an empty cloud file. The summary stored in `settings['sync']`: `{pulled, removed, uploaded, total}` + `lastSyncedAt`/`lastError`.
+
+**Concurrency.** `syncNow` joins an in-flight sync (module-level promise) and takes `navigator.locks.request('ledger-sync')` so two tabs never upload together (falls back to no lock where unsupported).
+
+**Triggers (`sync/useAutoSync.ts`, mounted in `App.tsx`).** App launch; return to foreground (≥ **2 min** since the last run); `online` event (≥ 2 min); and **20 s after the last local edit** (≥ 30 s since the last run) via `onLocalChange` — fired by the Dexie hooks, `deleteRecord(s)` and backup restore, never by sync-engine writes. Skipped while the tab is hidden or offline. The service worker does **not** sync (data it changes — e.g. a notification "Mark Paid" — is pushed on the next app open).
+
+**Untrusted-data hardening (`sync/sanitize.ts`).** Cloud data and imported backups are rebuilt field-by-field from a whitelist: unknown fields dropped; `manageUrl` only if `http(s)`; enums clamped (category→`Other`, platform→`Direct merchant`, network→`Other`); money rounded/clamped, dates must be `YYYY-MM-DD`; `last4` must be exactly 4 digits (anything longer drops the card — the "no full PAN" rule); rows missing required fields are dropped and counted; duplicate ids keep the newest; a snapshot with a newer `schemaVersion` is refused.
+
+**Errors shown to the user** (`SyncError` codes): `network` (unreachable / CORS), `auth` (token rejected), `not-found` (wrong address — e.g. the app's own URL answers `/ping` with a page, not Worker JSON), `server`, `too-large`, `bad-remote`, `needs-passphrase`, `wrong-passphrase`, `conflict`.
+
+**Verification status.** ✅ Real-browser end-to-end on the deployed Workers: two separate IndexedDBs (live `workers.dev` origin and `localhost:4173` preview) — wrong token → clear error; Test connection (empty cloud); first sync uploaded 21 items; second device pulled all 21 and uploaded nothing; a UI deletion on device 2 auto-synced after ~20 s as a tombstone, and device 1 removed the row; a "Mark Paid" on device 1 auto-synced and device 2 pulled the new transaction + updated subscription; two-step Forget settings. Test data was then deleted from R2 (bucket verified empty). 🧪 Merge/tombstone rules, concurrency (412 retry), encryption, sanitizer, secrets-not-synced and Worker conflict handling are covered by Vitest. ⚠️ Not verified: sync behavior on iOS/Android installed PWAs, background/visibility triggers on real devices, long offline periods across many devices.
 
 ## 12. PWA & offline
 
@@ -313,54 +345,64 @@ Dates are relative to today so banners/reminders are live. Accounts: `jakwan@exa
 
 ```
 index.html                 vite.config.ts           tsconfig.json         package.json
+wrangler.toml              Cloudflare Worker (static assets) config for the app: name "ledger", ./dist
 README.md  PROJECT_REFERENCE.md  AGENTS.md  ARCHITECTURE.md  PRD.md
 docs/screenshots/          README images
+docs/cloudflare-setup.md   hosting + GitHub auto-deploy steps + sync Worker runbook
 scripts/generate-icons.mjs   scripts/copy-ocr-assets.mjs
-public/                    icons, favicon (+ generated, git-ignored ocr/)
+public/                    icons, favicon, _headers (cache rules → dist/_headers) (+ generated, git-ignored ocr/)
+worker/    sync-worker.js (the ledger-sync Worker, plain JS) · wrangler.toml · fake-r2.js (test-only in-memory R2)
+           · sync-worker.d.ts / fake-r2.d.ts (types so tests can import the JS)
 src/
   main.tsx                 SW registration + React root
-  App.tsx                  HashRouter, routes, starts reminder scheduler
+  App.tsx                  HashRouter, routes, starts reminder scheduler + auto-sync
   sw.ts                    service worker
   index.css                Tailwind import, theme font vars, safe-area helpers
-  db/       types.ts · db.ts · seed.ts
+  db/       types.ts · db.ts (schema v1+v2, updatedAt hooks, markSyncTransaction, onLocalChange, deleteRecord(s)) · seed.ts
   lib/      actions · backup · csv · dates · finance · money · notify · ocr · parser ·
             reminderRunner · reminders · vision   (+ parser.test.ts, logic.test.ts)
+  sync/     config · configStore · errors · envelope · httpTransport · merge · sanitize · snapshot ·
+            syncEngine · syncService · useAutoSync   (+ merge.test.ts, sync.test.ts, worker.test.ts)
+  test/     syncHarness.ts (real Worker in-process on a fake R2 bucket + per-device fake databases)
   hooks/    useData.ts (live queries, useLookups, useSetting) · usePlatform.ts (install/online/storage)
   components/ Layout · StatusBits · TodayBanner · CancelDialog · SubscriptionForm ·
-              SubscriptionCard · TransactionForm · DeclineForm · ui · icons
+              SubscriptionCard · TransactionForm · DeclineForm · CloudSync · ui · icons
   pages/    Dashboard · Trials · Active · Cancelled · Payments · Ledger · Alerts · Import · Settings · More
 ```
-Rule of thumb: `db/`, and `lib/{actions,dates,finance,money,reminders,reminderRunner}` are UI/DOM-free because the service worker imports them.
+Rule of thumb: `db/`, and `lib/{actions,dates,finance,money,reminders,reminderRunner}` are UI/DOM-free because the service worker imports them. `src/sync/` and `lib/backup.ts` are page-only (the service worker never syncs or restores).
 
 ---
 
 ## 15. Testing & verification
 
-- `npm test` → 22 Vitest tests: parser (7: standard receipt, total−tax, auto-converting trial, no-payment promo, annual + year rollover, carrier category, junk input), date cadence math, burn/trial/what-if/cashflow math, **strict reminder semantics** (yesterday/today/tomorrow/+2, kinds, actions, banner), reminder runner (permission, notify hour, de-dup, no late fire), `markPaid`/`markCancelled`/trial conversion, JSON backup round-trip + merge idempotency + foreign-file rejection, CSV subscription/transaction round-trip with relinking, CSV formula-injection round-trip.
-- `npm run build` must pass typecheck, emit `dist/sw.js` with an injected precache manifest (24 entries), and `dist/manifest.webmanifest`.
+- `npm test` → **60 Vitest tests** in 5 files. The original 22 (`parser.test.ts` + `logic.test.ts`): parser (7: standard receipt, total−tax, auto-converting trial, no-payment promo, annual + year rollover, carrier category, junk input), date cadence math, burn/trial/what-if/cashflow math, **strict reminder semantics** (yesterday/today/tomorrow/+2, kinds, actions, banner), reminder runner (permission, notify hour, de-dup, no late fire), `markPaid`/`markCancelled`/trial conversion, JSON backup round-trip + merge idempotency + foreign-file rejection, CSV subscription/transaction round-trip with relinking, CSV formula-injection round-trip. New for hosting/sync (38): `worker.test.ts` (14 — the real Worker script: 401 variants, 500 when unconfigured, preflight without token, `/ping`, `GET` empty/404 vs stored+ETag, trailing slash + `OBJECT_KEY`, 404s, first-upload/412 conflict, `If-Match` stale vs current + weak ETag, 428, 415/400/413, CORS echo/fallback/error headers); `merge.test.ts` (9 — newest-wins/tie, idempotent + order-independent, tombstone vs older/equal/newer edits both directions, table-scoped tombstones, reminder-key de-dupe, Replace semantics, diff counts); `sync.test.ts` (15 — v1→v2 upgrade backfill, `updatedAt` hooks + sync-write flag, `deleteRecord` tombstones, two-device first sync/no empty upload/no-op repeat, deletion never resurrected, offline edits on both devices, **412 retry**, conflict give-up, encryption round-trip + needs/wrong passphrase, secrets never uploaded, backup/restore ignores `sync` settings, envelope/foreign/newer file rejection, sanitizer, dormant `syncNow`, error recording).
+- `npm run build` must pass typecheck, emit `dist/sw.js` with an injected precache manifest (log: 24 entries), and `dist/manifest.webmanifest`.
 - Browser-verified on the production build (✅): dashboard numbers, banner, what-if, trials ordering/badges, cancel flow + live updates, cancelled view, card filtering and exposure math, OCR (dark and light screenshots, online and offline), SW precache + OCR runtime cache, offline reload with the server down, mobile layout, all 10 routes render without errors.
 
 ---
 
 ## 16. Security & privacy notes
-No server; no analytics. Card data limited to last 4 + expiry. External links open with `noopener noreferrer`. CSV export neutralizes formula injection. Vision output is validated before use; the key is local and not backed up. URLs from the form must be http(s). Notification text is built from local data only.
+No Ledger-run server; no analytics. By default nothing leaves the device; the only optional outbound calls are (a) the user-configured BYOK vision API and (b) cloud sync to the owner's *own* `ledger-sync` Worker (HTTPS only; the sole exception is `http://localhost` for dev). Card data limited to last 4 + expiry (also enforced on imported/cloud data: `last4` must be exactly 4 digits). External links open with `noopener noreferrer`. CSV export neutralizes formula injection. Vision output is validated before use. URLs from the form must be http(s), and `manageUrl` from cloud/backup data is re-validated (a `javascript:` URL is dropped). Notification text is built from local data only.
+- **Sync secrets:** the Worker address, token and optional passphrase live only in `settings['sync']` on each device. They are excluded from JSON backups, ignored when restoring a file, never uploaded, and cleared by "Forget settings". The Worker's `SYNC_TOKEN` is a Wrangler secret (never in the repo); rotate it with `npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml` and re-enter it on each device. Anyone holding the token can read/overwrite the cloud copy (use the encryption passphrase if the cloud copy should be unreadable to token holders/Cloudflare).
+- **Cloud data is untrusted** on the way in (`sanitizeSnapshot`) and conflicts are resolved by ETag preconditions enforced by R2, not by the client.
 
 ---
 
 ## 17. Known limitations & design decisions
 - Reminders can't fire at an exact time without a server (see §9); missed days are not back-filled by design.
 - Month-end drift when advancing monthly dates (31st → 28th).
-- Single currency (USD), single user, no sync.
+- Single currency (USD), single user. Sync is optional, whole-snapshot (one JSON object, ≤ 10 MB at the Worker), last-writer-wins **per row** — two devices editing the *same* row offline: the later edit replaces the whole row (no field-level merge). Tombstones are never pruned. Clock skew between devices can make an older edit win (timestamps are device clocks).
+- Reminder notifications are still per-device; synced reminder rows only stop a second device from re-notifying *after* it has synced.
 - `Trial` price fields mean "after trial"; promos still store a regular price for reference.
 - CSV imports append (don't dedupe). Delete is permanent (Cancel preserves history).
 - OCR is English only; heuristics can miss unusual layouts — the confirmation form is the safety net.
 - Charge amounts for annual/quarterly items are shown per cycle, with monthly equivalents in totals.
 
 ## 18. Roadmap ideas
-Encrypted optional sync, per-category budgets, multi-currency, reminder lead-time options (currently fixed by requirement), email-forward ingestion (needs a server), reactivate-with-date dialog.
+Field-level sync merge, tombstone pruning, a service-worker background sync, per-category budgets, multi-currency, reminder lead-time options (currently fixed by requirement), email-forward ingestion (needs a server), reactivate-with-date dialog.
 
 ## 19. Glossary
 **Burn rate** monthly recurring spend · **Billed** active paid items · **Trial conversion** an auto-converting trial turning into a paid charge · **Promo** trial that ends without billing · **Blast radius** items affected if a card fails · **Access end date** last day of paid access after cancelling.
 
 ## 20. Not verified in the dev environment (needs real device/permission)
-Notification delivery, notification action buttons, periodic background sync, the native `beforeinstallprompt` install flow, iOS Safari behavior, the BYOK vision API against a live provider, and the file-picker UI for JSON/CSV import (the underlying logic is unit-tested). Treat these as "implemented, awaiting on-device confirmation".
+Notification delivery, notification action buttons, periodic background sync, the native `beforeinstallprompt` install flow, iOS Safari behavior, the BYOK vision API against a live provider, and the file-picker UI for JSON/CSV import (the underlying logic is unit-tested). Also not verified: the install prompt and offline reload on the live `workers.dev` origin (offline was proven on `npm run preview`; the same service worker is deployed), iOS/Android behavior of cloud sync, GitHub auto-deploy (not linked yet — dashboard step in `docs/cloudflare-setup.md` §2). Treat these as "implemented, awaiting on-device confirmation".

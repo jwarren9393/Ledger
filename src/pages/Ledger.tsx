@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { TransactionFormModal } from '../components/TransactionForm'
 import { Badge, Button, Card, EmptyState, PageHeader, Stat } from '../components/ui'
-import { db } from '../db/db'
+import { deleteRecord } from '../db/db'
 import type { Transaction } from '../db/types'
 import { useSubs, useTransactions } from '../hooks/useData'
 import { currentMonthKey, fmtDate, monthKey, monthLabel, shiftMonth } from '../lib/dates'
@@ -96,7 +96,7 @@ function Row({ t, carried, onEdit }: { t: Transaction; carried?: boolean; onEdit
           {income ? '+' : '−'}{fmtMoney(t.amountCents)}
         </span>
         <Button size="sm" variant="ghost" onClick={onEdit} aria-label={`Edit ${t.description}`}>Edit</Button>
-        <Button size="sm" variant="ghost" className="text-red-300" onClick={() => confirm(`Delete "${t.description}"?`) && void db.transactions.delete(t.id)} aria-label={`Delete ${t.description}`}>✕</Button>
+        <Button size="sm" variant="ghost" className="text-red-300" onClick={() => confirm(`Delete "${t.description}"?`) && void deleteRecord('transactions', t.id)} aria-label={`Delete ${t.description}`}>✕</Button>
       </div>
     </li>
   )

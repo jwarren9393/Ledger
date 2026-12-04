@@ -1,7 +1,7 @@
 # Ledger
 
 **A local-first, installable PWA for personal finance, recurring bills and subscriptions.**
-Know what you really pay each month, never get surprised by a trial that converts, and see exactly what breaks when a card declines — with all data stored privately on your device. No backend, no account, no telemetry.
+Know what you really pay each month, never get surprised by a trial that converts, and see exactly what breaks when a card declines — with all data stored privately on your device. No account, no telemetry, no server run by anyone but you (optional cloud sync uses *your own* Cloudflare Worker).
 
 ![Ledger dashboard](docs/screenshots/dashboard.png)
 
@@ -16,12 +16,13 @@ Know what you really pay each month, never get surprised by a trial that convert
 - **Strict 1-day-before reminders** — web notifications fire exactly one day before a trial end, renewal or manual-bill due date (never earlier, never after) with **Mark Paid / Mark Cancelled** actions, plus an in-app Today/Tomorrow banner.
 - **Truly installable & offline** — Workbox service worker, standalone manifest with maskable icons, Install button (Chromium/Android) and an iOS "Add to Home Screen" guide, plus online/offline and storage indicators.
 - **Your data, portable** — JSON backup/restore (replace or merge) and CSV export/import.
+- **Optional cross-device sync** — off by default. Point Ledger at your own `ledger-sync` Cloudflare Worker (R2-backed, bearer-token protected) and your devices stay in step: per-item newest-edit-wins, deletions propagate, optional end-to-end encryption with a passphrase. See [docs/cloudflare-setup.md](docs/cloudflare-setup.md).
 
 ![Cards & accounts matrix](docs/screenshots/cards-matrix.png)
 
 ## Tech stack
 
-React 19 · TypeScript · Vite · Tailwind CSS v4 · Dexie (IndexedDB) · vite-plugin-pwa (Workbox `injectManifest`) · tesseract.js · date-fns · PapaParse · Vitest
+React 19 · TypeScript · Vite · Tailwind CSS v4 · Dexie (IndexedDB) · vite-plugin-pwa (Workbox `injectManifest`) · tesseract.js · date-fns · PapaParse · Vitest · Cloudflare Workers + R2 (hosting and optional sync)
 
 ## Getting started
 
@@ -46,7 +47,7 @@ To try the app with data, open **Settings → Load sample data**.
 
 ## Privacy
 
-All data lives in your browser's IndexedDB. Only the **last 4 digits** and expiry of a card are ever stored. On-device OCR never uploads your screenshots. The optional vision API (off by default) sends the image you choose to the provider you configure; its key is stored locally and excluded from backups. Because data is device-local, **export a backup regularly** — clearing site data can erase it.
+All data lives in your browser's IndexedDB. Only the **last 4 digits** and expiry of a card are ever stored. On-device OCR never uploads your screenshots. The optional vision API (off by default) sends the image you choose to the provider you configure; its key is stored locally and excluded from backups. Optional cloud sync (off by default) sends your data only to the Worker address you enter — never to anyone else — and the token, passphrase and vision key are never synced or backed up; set a passphrase to make the cloud copy unreadable to everyone else. Even with sync, **export a backup occasionally** — clearing site data erases the local copy.
 
 ## Reminders: how they actually work
 

@@ -31,6 +31,7 @@ export async function markPaid(subId: string, today: ISODate = todayISO()): Prom
       subscriptionId: sub.id,
       paymentMethodId: sub.paymentMethodId,
       createdAt: Date.now(),
+      updatedAt: Date.now(),
     })
     await db.subscriptions.update(sub.id, {
       status: 'active',

@@ -42,6 +42,7 @@ function Form({ editing, defaultType, onClose }: { editing?: Transaction; defaul
     if (!isValidISO(date)) return setError('Pick a valid date.')
     await db.transactions.put({
       ...(editing ?? { id: uid(), createdAt: Date.now() }),
+      updatedAt: Date.now(),
       type,
       description: description.trim(),
       amountCents: cents,

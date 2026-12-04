@@ -1,6 +1,6 @@
 # AGENTS.md — instructions for AI coding agents working on Ledger
 
-Ledger is a **local-first, installable PWA** (React + TypeScript + Vite + Tailwind v4 + Dexie/IndexedDB + `vite-plugin-pwa`) for personal finance, recurring bills and subscriptions. **No backend, ever** — all data stays in the browser. For the complete picture read [PROJECT_REFERENCE.md](PROJECT_REFERENCE.md); for design rationale read [ARCHITECTURE.md](ARCHITECTURE.md); product intent is in [PRD.md](PRD.md).
+Ledger is a **local-first, installable PWA** (React + TypeScript + Vite + Tailwind v4 + Dexie/IndexedDB + `vite-plugin-pwa`) for personal finance, recurring bills and subscriptions. **No Ledger-run backend, ever** — all data stays in the browser unless the owner opts into syncing through their *own* Cloudflare Worker + R2 bucket (`worker/`, `src/sync/`). For the complete picture read [PROJECT_REFERENCE.md](PROJECT_REFERENCE.md); for design rationale read [ARCHITECTURE.md](ARCHITECTURE.md); product intent is in [PRD.md](PRD.md).
 
 The owner is Jakwan; they prefer working directly in code (create, debug, iterate) with concise, honest status reports.
 
@@ -36,10 +36,12 @@ npm install
 npm run dev          # Vite dev server (service worker disabled in dev)
 npm run build        # tsc --noEmit && vite build  (must emit dist/sw.js + dist/manifest.webmanifest)
 npm run preview      # serve dist/ — the ONLY correct way to test PWA/offline/install/SW (default http://localhost:4173)
-npm test             # Vitest (22 tests; fake-indexeddb)
+npm test             # Vitest (60 tests; fake-indexeddb; the sync Worker runs in-process on a fake R2)
 npm run typecheck    # tsc --noEmit
 npm run icons        # regenerate public/ icons from scripts/generate-icons.mjs
 npx wrangler deploy  # publish dist/ to the `ledger` Cloudflare Worker (run `npm run build` first); config: ./wrangler.toml
+npx wrangler deploy -c worker/wrangler.toml            # publish the `ledger-sync` Worker (R2 bucket `ledger-sync`)
+npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml   # set/rotate the sync token (NEVER commit it)
 npm run ocr-assets   # copy Tesseract worker/core/lang from node_modules → public/ocr (auto-run by dev/build)
 ```
 
@@ -54,10 +56,11 @@ Definition of done for code changes: `npm run build` passes (includes typecheck)
 - To stop the preview server: find the PID listening on 4173 (`Get-NetTCPConnection -LocalPort 4173`) and `Stop-Process`.
 
 ## Architecture rules (do not break)
-1. **No backend / no external requests** for app function. OCR assets are self-hosted under `/ocr`. The only optional outbound call is the user-configured BYOK vision API.
+1. **No Ledger-run backend / no external requests** for app function. OCR assets are self-hosted under `/ocr`. The only optional outbound calls are the user-configured BYOK vision API and cloud sync to the user's own sync Worker. With sync off, `syncNow` must stay a no-network no-op. The browser must never hold R2/Cloudflare credentials — only the Worker URL + bearer token.
 2. **Money = integer cents. Dates = local `YYYY-MM-DD` strings. IDs = UUID strings.** Never store floats for money or `Date` objects for calendar dates. Use `lib/dates.ts` / `lib/money.ts` helpers.
 3. **UI-free shared modules:** `src/db/*` and `src/lib/{actions,dates,finance,money,reminders,reminderRunner}.ts` are imported by the **service worker** — no React, no `document`/`window`, no `localStorage` in them.
-4. **Dexie schema:** never edit `version(1)`; add `version(n+1)` with an `upgrade`, bump `SCHEMA_VERSION`, and keep backup import compatible. `alerts.reminderKey` is a **unique** index and doubles as the reminder de-dup record.
+4. **Dexie schema:** never edit `version(1)` or `version(2)`; add `version(n+1)` with an `upgrade`, bump `SCHEMA_VERSION`, and keep backup import compatible (v1 files must still import). `alerts.reminderKey` is a **unique** index and doubles as the reminder de-dup record; reminder alert ids are `reminder:<reminderKey>` so devices converge. Any upgrade that writes rows must call `markSyncTransaction(tx)` first.
+4a. **Sync invariants:** every synced row (accounts, payment_methods, subscriptions, transactions, alerts) has `updatedAt` — set it at creation sites (hooks refresh it on update). **Delete synced rows only via `deleteRecord`/`deleteRecords` (`db/db.ts`)** so a tombstone is written; a raw `table.delete` will let the row come back from the cloud. Writes that must keep their own timestamps (sync, restore, upgrades) run inside a transaction flagged with `markSyncTransaction`. `settings` are never synced; secret settings (`vision`, `sync`) are excluded from backups/restore (`SECRET_SETTINGS` in `lib/backup.ts`). Anything coming from the cloud or a backup file goes through `sanitizeSnapshot` first. Changing the merge rules requires updating `merge.test.ts`/`sync.test.ts`. **The sync token is a Wrangler secret — never commit it** (not in `wrangler.toml`, docs, or tests).
 5. **Reminders are STRICTLY 1 day before** the due date: `collectDue` matches only `dueDate === tomorrow`. Don't add earlier/later windows. Changing this requires a requirements change in PRD.md plus updated tests.
 6. **`self.__WB_MANIFEST` must remain a literal** in `src/sw.ts` (use `declare const self: SWScope`, never alias `self`) or the build fails. Keep `src/sw.ts` free of DOM-only APIs; SW output must stay a single self-contained script (it's registered as a classic worker).
 7. **HashRouter** stays (no server rewrites, notification deep-links rely on `/#/…`).

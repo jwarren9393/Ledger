@@ -146,7 +146,7 @@ export async function importSubscriptionsCsv(text: string): Promise<CsvImportRes
       if (email) {
         let a = accounts.find((x) => x.email.toLowerCase() === email)
         if (!a) {
-          a = { id: uid(), email, createdAt: Date.now() }
+          a = { id: uid(), email, createdAt: Date.now(), updatedAt: Date.now() }
           accounts.push(a)
           await db.accounts.add(a)
         }
@@ -159,7 +159,7 @@ export async function importSubscriptionsCsv(text: string): Promise<CsvImportRes
         const network = pick<CardNetwork>(r.cardNetwork, CARD_NETWORKS, 'Other')
         let c = cards.find((x) => x.last4 === last4 && x.network === network)
         if (!c) {
-          c = { id: uid(), network, last4, ...parseExp(r.cardExp), createdAt: Date.now() }
+          c = { id: uid(), network, last4, ...parseExp(r.cardExp), createdAt: Date.now(), updatedAt: Date.now() }
           cards.push(c)
           await db.payment_methods.add(c)
         }
@@ -233,6 +233,7 @@ export async function importTransactionsCsv(text: string): Promise<CsvImportResu
       recurring: bool(r.recurring) || undefined,
       subscriptionId: subName ? subs.find((s) => s.name.toLowerCase() === subName)?.id : undefined,
       createdAt: Date.now(),
+      updatedAt: Date.now(),
     })
   }
   await db.transactions.bulkAdd(batch)

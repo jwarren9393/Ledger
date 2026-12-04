@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { DeclineFormModal } from '../components/DeclineForm'
 import { Badge, Button, Card, cx, EmptyState, Field, Input, Modal, PageHeader, Select } from '../components/ui'
-import { db } from '../db/db'
+import { db, deleteRecord } from '../db/db'
 import { CARD_NETWORKS, type Account, type CardNetwork, type PaymentMethod } from '../db/types'
 import { useAlerts, useLookups, useSubs } from '../hooks/useData'
 import { uid } from '../lib/actions'
@@ -272,6 +272,7 @@ function CardForm({ editing, onClose, onDeleted }: { editing?: PaymentMethod; on
     if (exp.trim() && (!m || +m[1] < 1 || +m[1] > 12)) return setError('Expiry should look like MM/YY.')
     await db.payment_methods.put({
       ...(editing ?? { id: uid(), createdAt: Date.now() }),
+      updatedAt: Date.now(),
       network,
       last4,
       expMonth: m ? +m[1] : undefined,
@@ -285,9 +286,9 @@ function CardForm({ editing, onClose, onDeleted }: { editing?: PaymentMethod; on
     if (!editing) return
     const n = await db.subscriptions.where('paymentMethodId').equals(editing.id).count()
     if (!confirm(`Delete ${cardLabel(editing)}? ${n} subscription${n === 1 ? '' : 's'} will be left with no card.`)) return
-    await db.transaction('rw', db.payment_methods, db.subscriptions, async () => {
+    await db.transaction('rw', db.payment_methods, db.subscriptions, db.tombstones, async () => {
       await db.subscriptions.where('paymentMethodId').equals(editing.id).modify({ paymentMethodId: undefined })
-      await db.payment_methods.delete(editing.id)
+      await deleteRecord('payment_methods', editing.id)
     })
     onDeleted()
     onClose()
@@ -342,14 +343,14 @@ function AccountForm({ editing, onClose }: { editing?: Account; onClose: () => v
     if (!/^\S+@\S+\.\S+$/.test(e)) return setError('Enter a valid email.')
     const dupe = await db.accounts.where('email').equals(e).first()
     if (dupe && dupe.id !== editing?.id) return setError('That email already exists.')
-    await db.accounts.put({ ...(editing ?? { id: uid(), createdAt: Date.now() }), email: e, label: label.trim() || undefined })
+    await db.accounts.put({ ...(editing ?? { id: uid(), createdAt: Date.now() }), updatedAt: Date.now(), email: e, label: label.trim() || undefined })
     onClose()
   }
   async function remove() {
     if (!editing || !confirm(`Delete ${editing.email}? Linked subscriptions keep existing but lose their login.`)) return
-    await db.transaction('rw', db.accounts, db.subscriptions, async () => {
+    await db.transaction('rw', db.accounts, db.subscriptions, db.tombstones, async () => {
       await db.subscriptions.where('accountId').equals(editing.id).modify({ accountId: undefined })
-      await db.accounts.delete(editing.id)
+      await deleteRecord('accounts', editing.id)
     })
     onClose()
   }

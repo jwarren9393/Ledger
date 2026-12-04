@@ -37,6 +37,8 @@ export interface Account {
   label?: string
   notes?: string
   createdAt: number
+  /** Epoch ms of the last local edit. Cloud sync keeps the copy with the newest value. */
+  updatedAt: number
 }
 
 /** A card / payment method on file. Only the last 4 digits are ever stored. */
@@ -48,6 +50,7 @@ export interface PaymentMethod {
   expYear?: number // 4-digit
   nickname?: string
   createdAt: number
+  updatedAt: number
 }
 
 export interface LineItem {
@@ -118,6 +121,7 @@ export interface Transaction {
   subscriptionId?: ID
   paymentMethodId?: ID
   createdAt: number
+  updatedAt: number
 }
 
 export type AlertType = 'decline' | 'reminder'
@@ -127,6 +131,7 @@ export interface AlertEntry {
   id: ID
   type: AlertType
   createdAt: number
+  updatedAt: number
   date: ISODate
 
   // decline
@@ -149,7 +154,26 @@ export interface Setting {
   value: unknown
 }
 
-export const SCHEMA_VERSION = 1
+/** The five tables that are synced between devices (settings are device-local and never synced). */
+export const SYNC_TABLES = ['accounts', 'payment_methods', 'subscriptions', 'transactions', 'alerts'] as const
+export type SyncTable = (typeof SYNC_TABLES)[number]
+
+/**
+ * A remembered deletion. Without it, a merge with another device's copy would bring a deleted row
+ * back to life. `id` is deterministic (`table:rowId`) so the same deletion on two devices is one row.
+ */
+export interface Tombstone {
+  id: string
+  table: SyncTable
+  rowId: ID
+  /** Epoch ms of the deletion. A row edited AFTER this time survives (the edit wins). */
+  deletedAt: number
+}
+
+export const tombstoneId = (table: SyncTable, rowId: ID) => `${table}:${rowId}`
+
+/** Version of the stored data model / backup format (Dexie schema version is kept in step). */
+export const SCHEMA_VERSION = 2
 
 export interface BackupFile {
   app: 'ledger'
@@ -161,6 +185,8 @@ export interface BackupFile {
     subscriptions: Subscription[]
     transactions: Transaction[]
     alerts: AlertEntry[]
+    /** Added in schema 2; absent in older backups. */
+    tombstones?: Tombstone[]
     settings?: Setting[]
   }
 }

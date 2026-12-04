@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { db } from '../db/db'
+import { deleteRecord } from '../db/db'
 import type { Subscription } from '../db/types'
 import { useLookups } from '../hooks/useData'
 import { markPaid, reactivate } from '../lib/actions'
@@ -89,7 +89,7 @@ export function SubscriptionCard({ sub }: { sub: Subscription }) {
   const total = chargeCents(sub)
 
   async function remove() {
-    if (confirm(`Delete "${sub.name}" permanently? (Cancel it instead to keep history.)`)) await db.subscriptions.delete(sub.id)
+    if (confirm(`Delete "${sub.name}" permanently? (Cancel it instead to keep history.)`)) await deleteRecord('subscriptions', sub.id)
   }
 
   let body
