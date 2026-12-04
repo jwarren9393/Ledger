@@ -42,7 +42,7 @@ To try the app with data, open **Settings → Load sample data**.
 
 ### Deploying
 
-`dist/` is a static site — host it anywhere over **HTTPS** (Netlify, Cloudflare Pages, GitHub Pages, …). Routing uses the URL hash, so no rewrite rules are needed. Installability, service workers and notifications require HTTPS (or `localhost`).
+`dist/` is a static site. The reference deployment is a **Cloudflare Worker with Static Assets** (`wrangler.toml`): `npm run build` then `npx wrangler deploy` publishes it at `https://ledger.<your-subdomain>.workers.dev`. Cache rules live in `public/_headers`. Any other HTTPS static host works too — routing uses the URL hash, so no rewrite rules are needed. Installability, service workers and notifications require HTTPS (or `localhost`). Step-by-step (including GitHub auto-deploy and cloud sync) is in [docs/cloudflare-setup.md](docs/cloudflare-setup.md).
 
 ## Privacy
 

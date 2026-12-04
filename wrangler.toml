@@ -1,0 +1,13 @@
+# Cloudflare Workers Static Assets: serves the built PWA (dist/) from https://ledger.<account>.workers.dev
+# Deploy:  npm run build  &&  npx wrangler deploy
+# (GitHub auto-deploy via Workers Builds uses this same file — see docs/cloudflare-setup.md.)
+#
+# The cloud-sync Worker is a SEPARATE Worker with its own config: worker/wrangler.toml
+# (deploy with: npx wrangler deploy -c worker/wrangler.toml).
+
+name = "ledger"
+compatibility_date = "2026-12-01"
+
+# `single-page-application`: unknown paths return index.html (the app uses HashRouter, so this is
+# only a safety net). Response headers (cache rules) come from public/_headers → dist/_headers.
+assets = { directory = "./dist", not_found_handling = "single-page-application" }

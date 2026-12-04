@@ -39,6 +39,7 @@ npm run preview      # serve dist/ — the ONLY correct way to test PWA/offline/
 npm test             # Vitest (22 tests; fake-indexeddb)
 npm run typecheck    # tsc --noEmit
 npm run icons        # regenerate public/ icons from scripts/generate-icons.mjs
+npx wrangler deploy  # publish dist/ to the `ledger` Cloudflare Worker (run `npm run build` first); config: ./wrangler.toml
 npm run ocr-assets   # copy Tesseract worker/core/lang from node_modules → public/ocr (auto-run by dev/build)
 ```
 

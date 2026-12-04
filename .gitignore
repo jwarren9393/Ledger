@@ -6,3 +6,5 @@ dev-dist
 # OCR runtime assets are copied from node_modules by scripts/copy-ocr-assets.mjs
 public/ocr
 *.tsbuildinfo
+.wrangler
+.dev.vars
