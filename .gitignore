@@ -1,6 +1,9 @@
 node_modules
 dist
 dev-dist
+build
+.dart_tool
+.vitest
 *.local
 .DS_Store
 # OCR runtime assets are copied from node_modules by scripts/copy-ocr-assets.mjs
@@ -8,3 +11,9 @@ public/ocr
 *.tsbuildinfo
 .wrangler
 .dev.vars
+.env
+.env.*
+# Local / exported personal data — never commit
+*.anima-backup
+*.tagline.json
+*backup*.json

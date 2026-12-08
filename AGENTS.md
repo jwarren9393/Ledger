@@ -2,7 +2,7 @@
 
 Ledger is a **local-first, installable PWA** (React + TypeScript + Vite + Tailwind v4 + Dexie/IndexedDB + `vite-plugin-pwa`) for personal finance, recurring bills and subscriptions. **No Ledger-run backend, ever** — all data stays in the browser unless the owner opts into syncing through their *own* Cloudflare Worker + R2 bucket (`worker/`, `src/sync/`). For the complete picture read [PROJECT_REFERENCE.md](PROJECT_REFERENCE.md); for design rationale read [ARCHITECTURE.md](ARCHITECTURE.md); product intent is in [PRD.md](PRD.md).
 
-The owner is Jakwan; they prefer working directly in code (create, debug, iterate) with concise, honest status reports.
+The owner prefers working directly in code (create, debug, iterate) with concise, honest status reports.
 
 ---
 
@@ -40,7 +40,7 @@ npm test             # Vitest (60 tests; fake-indexeddb; the sync Worker runs in
 npm run typecheck    # tsc --noEmit
 npm run icons        # regenerate public/ icons from scripts/generate-icons.mjs
 npx wrangler deploy  # publish dist/ to the `ledger` Cloudflare Worker (run `npm run build` first); config: ./wrangler.toml
-npx wrangler deploy -c worker/wrangler.toml            # publish the `ledger-sync` Worker (R2 bucket `ledger-sync`)
+npm run deploy:sync  # publish `ledger-sync` using gitignored worker/allowed-origins.local for ALLOWED_ORIGIN
 npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml   # set/rotate the sync token (NEVER commit it)
 npm run ocr-assets   # copy Tesseract worker/core/lang from node_modules → public/ocr (auto-run by dev/build)
 ```
@@ -48,11 +48,12 @@ npm run ocr-assets   # copy Tesseract worker/core/lang from node_modules → pub
 Definition of done for code changes: `npm run build` passes (includes typecheck), `npm test` passes, and — for UI/PWA changes — the production build was exercised in a browser via `npm run preview`.
 
 ## Environment gotchas (Windows)
-- Shell is **PowerShell**; the repo path has **spaces** (`C:\Users\Jay\Git and Cursor\Git Repos\Ledger`) — always quote paths. Don't chain with `&&` in older PowerShell; use `;`.
+- Shell is **PowerShell**; the repo path may contain **spaces** — always quote paths. Don't chain with `&&` in older PowerShell; use `;`.
 - `npm` writes warnings to stderr, which PowerShell reports as `NativeCommandError` even on success — judge by exit code/output, not that banner.
 - Installing scoped packages in PowerShell: quote them (`npm i -D '@scope/pkg'`) because `@` is the splat operator.
 - Don't use blind regex rewrites on source files via PowerShell (`-replace` + `Set-Content` corrupted `src/sw.ts` once). Use editor tools.
-- Git: branch `main`, remote `origin` → private GitHub repo `jwarren9393/Ledger`; use `gh` (already authenticated). CRLF warnings on commit are harmless.
+- Git: branch `main`, remote `origin` → public GitHub repo `jwarren9393/Ledger`; use `gh` (already authenticated). CRLF warnings on commit are harmless.
+- Sync Worker CORS: keep your real app origin in gitignored `worker/allowed-origins.local` (see `worker/allowed-origins.local.example`) and deploy with `npm run deploy:sync` — never commit a personal `*.workers.dev` subdomain.
 - To stop the preview server: find the PID listening on 4173 (`Get-NetTCPConnection -LocalPort 4173`) and `Stop-Process`.
 
 ## Architecture rules (do not break)

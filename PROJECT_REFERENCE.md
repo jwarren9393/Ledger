@@ -17,7 +17,7 @@ Core questions it answers:
 2. What is due/renewing tomorrow, and on which card?
 3. If a card declines, expires or is replaced, which subscriptions break?
 
-Owner context: the user (Jakwan) has several cards (e.g. `Visa ••••0741`, `Mastercard ••••4508`), several account emails, and a mix of digital subscriptions, manual-pay bills (wireless, storage) and trials.
+Owner context: a single user with several cards (e.g. `Visa ••••0741`, `Mastercard ••••4508`), several account emails, and a mix of digital subscriptions, manual-pay bills (wireless, storage) and trials.
 
 ---
 
@@ -34,15 +34,15 @@ Owner context: the user (Jakwan) has several cards (e.g. `Visa ••••0741`
 | Dates | `date-fns` 4 |
 | CSV | `papaparse` |
 | Icons | `sharp` script rasterizes an SVG definition into PNGs |
-| Hosting | Cloudflare **Workers Static Assets** (`wrangler.toml`, worker `ledger`) → `https://ledger.jakwanwwarren.workers.dev`; cache rules in `public/_headers` |
+| Hosting | Cloudflare **Workers Static Assets** (`wrangler.toml`, worker `ledger`) → `https://ledger.<your-account>.workers.dev`; cache rules in `public/_headers` |
 | Cloud sync (optional) | Second Worker `ledger-sync` (`worker/sync-worker.js`, plain JS) + R2 bucket `ledger-sync`; client engine in `src/sync/` (see §11.1) |
 | Tests | Vitest 5, `fake-indexeddb` (60 tests; the real sync Worker runs in-process over a fake R2 bucket) |
 | Typecheck | `tsc --noEmit` (TypeScript 7) — part of `npm run build` |
 | Package manager | npm |
 
-Scripts (`package.json`): `dev` (`predev` copies OCR assets), `build` (`prebuild` copies OCR assets; then `tsc --noEmit && vite build`), `preview`, `test`, `typecheck`, `icons`, `ocr-assets`. Deploy commands (not npm scripts): `npx wrangler deploy` (app, after `npm run build`) and `npx wrangler deploy -c worker/wrangler.toml` (sync Worker).
+Scripts (`package.json`): `dev` (`predev` copies OCR assets), `build` (`prebuild` copies OCR assets; then `tsc --noEmit && vite build`), `preview`, `test`, `typecheck`, `icons`, `ocr-assets`, `deploy:sync` (publishes `ledger-sync` with `ALLOWED_ORIGIN` from gitignored `worker/allowed-origins.local`). App deploy: `npx wrangler deploy` after `npm run build`.
 
-Dev environment notes: Windows + PowerShell; project path contains spaces (`C:\Users\Jay\Git and Cursor\Git Repos\Ledger`) — quote paths. GitHub: private repo `jwarren9393/Ledger`, remote `origin`, branch `main`.
+Dev environment notes: Windows + PowerShell; quote paths when the project directory contains spaces. GitHub: public repo `jwarren9393/Ledger`, remote `origin`, branch `main`.
 
 ---
 
@@ -297,9 +297,9 @@ OpenAI-compatible `POST {baseUrl}/chat/completions` with `response_format: json_
 
 ### 11.1 Cloud sync (optional; `src/sync/`, `worker/`) — dormant until configured
 
-**Architecture.** Two Cloudflare Workers (same shape as the owner's Boundless app): `ledger` serves the static PWA; `ledger-sync` (`https://ledger-sync.jakwanwwarren.workers.dev`) is a tiny API in front of one R2 object (`ledger-data.json` in bucket `ledger-sync`). The browser never holds any Cloudflare/R2 key — only the Worker URL and a shared bearer token. With sync off, **no network request is ever made** (`syncNow` returns `dormant` before touching the network; unit-tested). Setup/runbook: `docs/cloudflare-setup.md`.
+**Architecture.** Two Cloudflare Workers (same shape as the owner's Boundless app): `ledger` serves the static PWA; `ledger-sync` (`https://ledger-sync.<your-account>.workers.dev`) is a tiny API in front of one R2 object (`ledger-data.json` in bucket `ledger-sync`). The browser never holds any Cloudflare/R2 key — only the Worker URL and a shared bearer token. With sync off, **no network request is ever made** (`syncNow` returns `dormant` before touching the network; unit-tested). Setup/runbook: `docs/cloudflare-setup.md`.
 
-**Worker (`worker/sync-worker.js`, `worker/wrangler.toml`).** Bindings/vars: R2 `BUCKET`→`ledger-sync`, secret `SYNC_TOKEN`, `ALLOWED_ORIGIN` = `https://ledger.jakwanwwarren.workers.dev,http://localhost:5173,http://localhost:4173`, `OBJECT_KEY=ledger-data.json`. Every route except `OPTIONS` requires `Authorization: Bearer <SYNC_TOKEN>`, compared as SHA-256 digests in constant time (401 otherwise; 500 if bucket/secret missing).
+**Worker (`worker/sync-worker.js`, `worker/wrangler.toml`).** Bindings/vars: R2 `BUCKET`→`ledger-sync`, secret `SYNC_TOKEN`, `ALLOWED_ORIGIN` (placeholder in tracked `wrangler.toml`; real value from gitignored `worker/allowed-origins.local` via `npm run deploy:sync` → `wrangler deploy --var`), `OBJECT_KEY=ledger-data.json`. Every route except `OPTIONS` requires `Authorization: Bearer <SYNC_TOKEN>`, compared as SHA-256 digests in constant time (401 otherwise; 500 if bucket/secret missing).
 - `GET /ping` → `{ok:true, hasData, size}`.
 - `GET /sync` → the stored JSON + `ETag` (+ `Cache-Control: no-store`), or `404 {empty:true}`.
 - `PUT /sync` → needs `If-Match: <etag>` (replace) or `If-None-Match: *` (first upload), else **428**; `Content-Type` must be JSON (**415**); body ≤ **10 MB** (**413**), non-empty and valid JSON (**400**); R2 `onlyIf` makes the write atomic → **412 `{conflict:true}`** if the object changed since the ETag. Weak-ETag (`W/"…"`) forms are accepted.
@@ -328,7 +328,7 @@ OpenAI-compatible `POST {baseUrl}/chat/completions` with `response_format: json_
 - **Manifest** (generated into `manifest.webmanifest`): `id "/"`, `name/short_name "Ledger"`, `start_url "/"`, `scope "/"`, `display standalone`, `orientation portrait-primary`, `theme_color` and `background_color` `#09090b`, categories finance/productivity, icons (any 192/512 rounded; **maskable 192/512** full-bleed with art in the 78% safe zone), 2 shortcuts. `public/` also has `apple-touch-icon.png` (180), `favicon.svg`, `favicon-32x32.png`. `index.html` sets `apple-mobile-web-app-*` meta tags, `viewport-fit=cover`.
 - **Service worker** `src/sw.ts` (custom, built with `injectManifest`, `rollupFormat es`, emitted as single self-contained `dist/sw.js`): precache (`**/*.{js,css,html,svg,png,ico,webmanifest,woff2}`, ignoring `ocr/**`; the build log reports "24 entries ≈ 588 KiB" and the live deployment's Cache Storage held 16 distinct app-shell URLs), `cleanupOutdatedCaches`, `NavigationRoute → index.html`, `/ocr/` CacheFirst, `skipWaiting` + `clients.claim` (auto-update), reminder/periodic-sync/notification-action handlers.
 - Registration: `registerSW({immediate:true})` in `main.tsx` (classic script). SW disabled in `vite dev` (`devOptions.enabled:false`); test PWA behavior with `npm run build && npm run preview`.
-- **Hosting (Cloudflare Workers Static Assets):** root `wrangler.toml` (`name = "ledger"`, `assets = { directory = "./dist", not_found_handling = "single-page-application" }`, `compatibility_date = "2026-12-01"`); deploy = `npm run build` + `npx wrangler deploy` → `https://ledger.jakwanwwarren.workers.dev`. `public/_headers` → `dist/_headers`: `no-cache` on `/`, `/index.html`, `/sw.js`, `/manifest.webmanifest`; `public, max-age=31536000, immutable` on `/assets/*`; `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on everything. Verified ✅ on the live URL: SW registers/activates/controls, precache populated (16 URLs), `#/trials` and `#/settings` render, `/ocr/*` cached into `ocr-assets-v1`, headers as listed. GitHub auto-deploy (Workers Builds) is **not linked yet** — dashboard-only (no CLI scope); steps in `docs/cloudflare-setup.md` §2.
+- **Hosting (Cloudflare Workers Static Assets):** root `wrangler.toml` (`name = "ledger"`, `assets = { directory = "./dist", not_found_handling = "single-page-application" }`, `compatibility_date = "2026-12-01"`); deploy = `npm run build` + `npx wrangler deploy` → `https://ledger.<your-account>.workers.dev`. `public/_headers` → `dist/_headers`: `no-cache` on `/`, `/index.html`, `/sw.js`, `/manifest.webmanifest`; `public, max-age=31536000, immutable` on `/assets/*`; `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on everything. Verified ✅ on the live URL: SW registers/activates/controls, precache populated (16 URLs), `#/trials` and `#/settings` render, `/ocr/*` cached into `ocr-assets-v1`, headers as listed. GitHub auto-deploy (Workers Builds) is **not linked yet** — dashboard-only (no CLI scope); steps in `docs/cloudflare-setup.md` §2.
 - Offline: verified ✅ — with the preview server stopped, the app reloads from the SW cache with all data, and OCR still works.
 - Install: `beforeinstallprompt` captured at module load (`hooks/usePlatform.ts`), `appinstalled` clears it; iOS detection incl. iPadOS (MacIntel + touch) and Safari-vs-other-browser.
 - Storage: `navigator.storage.persist()` requested on load; `estimate()` shown.
@@ -337,7 +337,7 @@ OpenAI-compatible `POST {baseUrl}/chat/completions` with `response_format: json_
 
 ## 13. Sample data (`src/db/seed.ts`, Settings → Load sample data)
 
-Dates are relative to today so banners/reminders are live. Accounts: `jakwan@example.com` (Personal), `jakwan.work@example.com` (Work / dev). Cards: Visa ••••0741 (exp 09 / +2 yrs), Mastercard ••••4508 (expires next month — triggers the "expires within 60 days" badge). Trials: Paramount+ (auto, ends +1 day, $7.99), Notion AI (auto, +6 days, $10 + $0.80 tax), Audible promo (no charge, +12 days). Active: Netflix, Spotify, iCloud+ 2 TB, Google One (annual), Cursor Pro, **Verizon Wireless** (manual, due +1 day, 4 itemized lines, $10/mo AutoPay discount, notes), **Public Storage** (manual, $5 discount), Renters Insurance (annual). Cancelled: Hulu (today, access +30 days), Peacock (past). Ledger: recurring $5,200 paycheck, two expenses. One open decline on the Mastercard linked to its subscriptions.
+Dates are relative to today so banners/reminders are live. Accounts: `alex@example.com` (Personal), `work@example.com` (Work / dev). Cards: Visa ••••0741 (exp 09 / +2 yrs), Mastercard ••••4508 (expires next month — triggers the "expires within 60 days" badge). Trials: Paramount+ (auto, ends +1 day, $7.99), Notion AI (auto, +6 days, $10 + $0.80 tax), Audible promo (no charge, +12 days). Active: Netflix, Spotify, iCloud+ 2 TB, Google One (annual), Cursor Pro, **Verizon Wireless** (manual, due +1 day, 4 itemized lines, $10/mo AutoPay discount, notes), **Public Storage** (manual, $5 discount), Renters Insurance (annual). Cancelled: Hulu (today, access +30 days), Peacock (past). Ledger: recurring $5,200 paycheck, two expenses. One open decline on the Mastercard linked to its subscriptions.
 
 ---
 
@@ -349,9 +349,10 @@ wrangler.toml              Cloudflare Worker (static assets) config for the app:
 README.md  PROJECT_REFERENCE.md  AGENTS.md  ARCHITECTURE.md  PRD.md
 docs/screenshots/          README images
 docs/cloudflare-setup.md   hosting + GitHub auto-deploy steps + sync Worker runbook
-scripts/generate-icons.mjs   scripts/copy-ocr-assets.mjs
+scripts/generate-icons.mjs   scripts/copy-ocr-assets.mjs   scripts/deploy-sync.mjs
 public/                    icons, favicon, _headers (cache rules → dist/_headers) (+ generated, git-ignored ocr/)
-worker/    sync-worker.js (the ledger-sync Worker, plain JS) · wrangler.toml · fake-r2.js (test-only in-memory R2)
+worker/    sync-worker.js (the ledger-sync Worker, plain JS) · wrangler.toml · allowed-origins.local.example
+           · allowed-origins.local (gitignored CORS allow-list for deploy:sync) · fake-r2.js (test-only in-memory R2)
            · sync-worker.d.ts / fake-r2.d.ts (types so tests can import the JS)
 src/
   main.tsx                 SW registration + React root

@@ -1,5 +1,5 @@
 /**
- * Ledger sync Worker (`ledger-sync`). Deploy: npx wrangler deploy -c worker/wrangler.toml
+ * Ledger sync Worker (`ledger-sync`). Deploy: npm run deploy:sync
  * Setup walkthrough: docs/cloudflare-setup.md
  *
  * What it does: sits in front of ONE R2 bucket and lets the Ledger app (and nobody without the token)

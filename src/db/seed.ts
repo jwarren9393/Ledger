@@ -9,8 +9,8 @@ export async function seedSample(now: Date = new Date()): Promise<void> {
   const d = (n: number) => addDaysISO(today, n)
   const t = Date.now()
 
-  const personal: Account = { id: uid(), email: 'jakwan@example.com', label: 'Personal', createdAt: t, updatedAt: t }
-  const work: Account = { id: uid(), email: 'jakwan.work@example.com', label: 'Work / dev', createdAt: t, updatedAt: t }
+  const personal: Account = { id: uid(), email: 'alex@example.com', label: 'Personal', createdAt: t, updatedAt: t }
+  const work: Account = { id: uid(), email: 'work@example.com', label: 'Work / dev', createdAt: t, updatedAt: t }
   const visa: PaymentMethod = { id: uid(), network: 'Visa', last4: '0741', expMonth: 9, expYear: now.getFullYear() + 2, createdAt: t, updatedAt: t }
   const mc: PaymentMethod = { id: uid(), network: 'Mastercard', last4: '4508', expMonth: now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2, expYear: now.getFullYear() + (now.getMonth() + 2 > 12 ? 1 : 0), createdAt: t, updatedAt: t }
 

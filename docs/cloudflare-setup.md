@@ -4,8 +4,8 @@ Ledger uses **two** Cloudflare Workers, the same shape as the Boundless app:
 
 | Worker | Config | What it is | URL |
 |---|---|---|---|
-| `ledger` | `wrangler.toml` (repo root) | Serves the built PWA (`dist/`) with Workers Static Assets | `https://ledger.jakwanwwarren.workers.dev` |
-| `ledger-sync` | `worker/wrangler.toml` | Tiny token-protected API that stores one JSON snapshot in an R2 bucket (`ledger-sync`) | `https://ledger-sync.jakwanwwarren.workers.dev` |
+| `ledger` | `wrangler.toml` (repo root) | Serves the built PWA (`dist/`) with Workers Static Assets | `https://ledger.<your-account>.workers.dev` |
+| `ledger-sync` | `worker/wrangler.toml` | Tiny token-protected API that stores one JSON snapshot in an R2 bucket (`ledger-sync`) | `https://ledger-sync.<your-account>.workers.dev` |
 
 ## 1. Hosting the PWA (`ledger` Worker)
 
@@ -29,24 +29,27 @@ Ledger uses **two** Cloudflare Workers, the same shape as the Boundless app:
 4. Add a build **variable** `NODE_VERSION` = `22` (Vite 8 needs a modern Node).
 5. Save, then push to `main` (or press **Retry build**). Check **Deployments** (or `npx wrangler deployments list --name ledger`) to confirm.
 
-The Worker name in the dashboard must stay `ledger` (it must match `name` in `wrangler.toml`). Do **not** connect the sync worker (`ledger-sync`) to GitHub unless you also add a build config for it — it is deployed by hand with `npx wrangler deploy -c worker/wrangler.toml` and rarely changes.
+The Worker name in the dashboard must stay `ledger` (it must match `name` in `wrangler.toml`). Do **not** connect the sync worker (`ledger-sync`) to GitHub unless you also add a build config for it — it is deployed by hand with `npm run deploy:sync` and rarely changes.
 
 ## 3. Cloud sync (`ledger-sync` Worker + R2)
 
 Optional. Ledger works fully without it; sync only does anything once a device is configured in **Settings → Cloud sync**.
 
-### 3.1 One-time provisioning (already done for the owner's account)
+### 3.1 One-time provisioning
 ```powershell
 npx wrangler r2 bucket create ledger-sync                    # private bucket (never public)
-npx wrangler deploy -c worker/wrangler.toml                  # publishes https://ledger-sync.<subdomain>.workers.dev
+# Copy the example allow-list and put your real app origin (never commit the .local file):
+Copy-Item worker/allowed-origins.local.example worker/allowed-origins.local
+# Edit worker/allowed-origins.local → replace <your-account> with your Cloudflare workers.dev subdomain
+npm run deploy:sync                                          # publishes https://ledger-sync.<your-account>.workers.dev
 npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml   # paste a long random token (e.g. 32 random bytes, base64url)
 ```
-`worker/wrangler.toml` holds only non-secret config: the R2 binding, `OBJECT_KEY` and `ALLOWED_ORIGIN` (comma-separated browser origins allowed by CORS — add your own domain here if you ever host the app elsewhere, then redeploy). The token itself exists only as a Wrangler secret and in each device's Settings.
+`worker/wrangler.toml` holds only non-secret config: the R2 binding, `OBJECT_KEY`, and a **placeholder** `ALLOWED_ORIGIN`. Your real CORS allow-list (deployed app origin + `http://localhost:5173` / `4173`) lives in gitignored `worker/allowed-origins.local`; `npm run deploy:sync` (`scripts/deploy-sync.mjs`) reads that file and passes it via `wrangler deploy --var ALLOWED_ORIGIN:…` so a personal `*.workers.dev` subdomain is never committed. Add extra origins there if you host the app elsewhere, then redeploy. The sync token itself exists only as a Wrangler secret and in each device's Settings.
 
 Quick check without the app (replace values):
 ```powershell
-curl.exe -H "Authorization: Bearer <token>" https://ledger-sync.<subdomain>.workers.dev/ping   # → {"ok":true,"hasData":false,"size":0}
-curl.exe https://ledger-sync.<subdomain>.workers.dev/ping                                     # → 401
+curl.exe -H "Authorization: Bearer <token>" https://ledger-sync.<your-account>.workers.dev/ping   # → {"ok":true,"hasData":false,"size":0}
+curl.exe https://ledger-sync.<your-account>.workers.dev/ping                                     # → 401
 ```
 
 ### 3.2 Adding a device

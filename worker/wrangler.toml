@@ -1,5 +1,6 @@
 # Ledger cloud-sync Worker (separate from the app Worker in ../wrangler.toml).
-# Deploy:  npx wrangler deploy -c worker/wrangler.toml
+# Deploy:  npm run deploy:sync   (reads gitignored worker/allowed-origins.local → ALLOWED_ORIGIN)
+#   or:    npx wrangler deploy -c worker/wrangler.toml   (uses the placeholder below)
 # Secret:  npx wrangler secret put SYNC_TOKEN -c worker/wrangler.toml      (never commit the token)
 # Bucket:  npx wrangler r2 bucket create ledger-sync
 
@@ -14,5 +15,7 @@ bucket_name = "ledger-sync"
 [vars]
 # Browser origins allowed to call this Worker (CORS): the deployed app + local dev/preview.
 # The bearer token is the real protection; this just stops other sites' pages from reading responses.
-ALLOWED_ORIGIN = "https://ledger.jakwanwwarren.workers.dev,http://localhost:5173,http://localhost:4173"
+# Keep a placeholder here — put your real workers.dev origin in gitignored worker/allowed-origins.local
+# and deploy with `npm run deploy:sync` so it is never committed.
+ALLOWED_ORIGIN = "https://ledger.<your-account>.workers.dev,http://localhost:5173,http://localhost:4173"
 OBJECT_KEY = "ledger-data.json"

@@ -16,7 +16,7 @@ All data lives in IndexedDB on the user's device. There is **no Ledger-run backe
 
 ## 2. Users & platforms
 
-Single user (Jakwan), several cards and several account emails. Primary device is a phone (mobile-first, bottom tabs); desktop is a first-class secondary (sidebar). Installable on Android/desktop Chromium (`beforeinstallprompt`) and iOS Safari (Add to Home Screen).
+Single-user personal finance app: several cards and several account emails. Primary device is a phone (mobile-first, bottom tabs); desktop is a first-class secondary (sidebar). Installable on Android/desktop Chromium (`beforeinstallprompt`) and iOS Safari (Add to Home Screen).
 
 ## 3. Functional requirements
 
@@ -58,7 +58,7 @@ Single user (Jakwan), several cards and several account emails. Primary device i
 ### 3.5 Hosting & optional cloud sync
 | # | Requirement | Status |
 |---|---|---|
-| H1 | Hosted as a static PWA on Cloudflare Workers (Static Assets), installable over HTTPS | ✅ deployed at `https://ledger.jakwanwwarren.workers.dev` |
+| H1 | Hosted as a static PWA on Cloudflare Workers (Static Assets), installable over HTTPS | ✅ deployed at `https://ledger.<your-account>.workers.dev` |
 | H2 | Auto-deploy from GitHub `main` | 🟡 documented dashboard steps (`docs/cloudflare-setup.md` §2); not linked yet — manual `npx wrangler deploy` works |
 | Y1 | Sync is **opt-in and dormant**: with it off, no network request is made | ✅ |
 | Y2 | Cross-device sync via the owner's own `ledger-sync` Worker + R2; browser holds only Worker URL + bearer token (never R2 credentials) | ✅ |

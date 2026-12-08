@@ -3,7 +3,7 @@
 # (GitHub auto-deploy via Workers Builds uses this same file — see docs/cloudflare-setup.md.)
 #
 # The cloud-sync Worker is a SEPARATE Worker with its own config: worker/wrangler.toml
-# (deploy with: npx wrangler deploy -c worker/wrangler.toml).
+# (deploy with: npm run deploy:sync — uses gitignored worker/allowed-origins.local).
 
 name = "ledger"
 compatibility_date = "2026-12-01"

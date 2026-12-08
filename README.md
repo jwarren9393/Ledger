@@ -30,11 +30,12 @@ Requires Node.js 20.19+ (developed on Node 26).
 
 ```bash
 npm install
-npm run dev        # dev server (SW disabled in dev)
-npm run build      # typecheck + production build + service worker
-npm run preview    # serve the production build — use this to test PWA / offline / install
-npm test           # unit tests (Vitest)
-npm run icons      # regenerate PWA icons into /public
+npm run dev          # dev server (SW disabled in dev)
+npm run build        # typecheck + production build + service worker
+npm run preview      # serve the production build — use this to test PWA / offline / install
+npm test             # unit tests (Vitest)
+npm run icons        # regenerate PWA icons into /public
+npm run deploy:sync  # publish ledger-sync (reads gitignored worker/allowed-origins.local)
 ```
 
 `npm run dev` and `npm run build` first copy the OCR engine assets from `node_modules` into `public/ocr` (git-ignored).
@@ -43,7 +44,7 @@ To try the app with data, open **Settings → Load sample data**.
 
 ### Deploying
 
-`dist/` is a static site. The reference deployment is a **Cloudflare Worker with Static Assets** (`wrangler.toml`): `npm run build` then `npx wrangler deploy` publishes it at `https://ledger.<your-subdomain>.workers.dev`. Cache rules live in `public/_headers`. Any other HTTPS static host works too — routing uses the URL hash, so no rewrite rules are needed. Installability, service workers and notifications require HTTPS (or `localhost`). Step-by-step (including GitHub auto-deploy and cloud sync) is in [docs/cloudflare-setup.md](docs/cloudflare-setup.md).
+`dist/` is a static site. The reference deployment is a **Cloudflare Worker with Static Assets** (`wrangler.toml`): `npm run build` then `npx wrangler deploy` publishes it at `https://ledger.<your-account>.workers.dev`. Cache rules live in `public/_headers`. Any other HTTPS static host works too — routing uses the URL hash, so no rewrite rules are needed. Installability, service workers and notifications require HTTPS (or `localhost`). For optional cloud sync, copy `worker/allowed-origins.local.example` → `worker/allowed-origins.local`, put your real app origin there, then `npm run deploy:sync`. Step-by-step (including GitHub auto-deploy and cloud sync) is in [docs/cloudflare-setup.md](docs/cloudflare-setup.md).
 
 ## Privacy
 

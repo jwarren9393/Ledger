@@ -1,0 +1,3 @@
+# Copy to allowed-origins.local (gitignored) and replace <your-account>.
+# First non-empty, non-comment line is passed as ALLOWED_ORIGIN by npm run deploy:sync.
+https://ledger.<your-account>.workers.dev,http://localhost:5173,http://localhost:4173

@@ -15,7 +15,7 @@ src/
                parser (receipt text) · ocr · vision (BYOK) · backup (JSON) · csv · notify
   sync/        snapshot · merge · sanitize · envelope (AES-GCM) · httpTransport · syncEngine · syncService
                config/configStore · errors · useAutoSync            (page-only; the service worker never syncs)
-worker/        sync-worker.js · wrangler.toml (the separate `ledger-sync` Worker) · fake-r2.js (tests)
+worker/        sync-worker.js · wrangler.toml · allowed-origins.local.example (+ gitignored .local) · fake-r2.js (tests)
   hooks/       usePlatform (install / online / storage) · useData (live queries, useLookups, useSetting)
   components/  Layout, StatusBits, TodayBanner, CancelDialog, SubscriptionForm, SubscriptionCard,
                TransactionForm, DeclineForm, ui (primitives), icons
